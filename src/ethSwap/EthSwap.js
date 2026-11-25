@@ -943,7 +943,10 @@ const EthSwap = () => {
     setSwapExecuting(true);
 
     if (fromToken.address === isNativeTokenAddress) {
-      const swapResult = await PerformeFusionPlusNativeSwap(state, fromToken, toToken, amount);
+      const nativePreset = providerQuoteInfo?.presets?.[providerQuoteInfo?.recommended_preset];
+      const swapResult = await PerformeFusionPlusNativeSwap(
+        state, fromToken, toToken, amount, nativePreset?.auctionEndAmount
+      );
       if (swapResult.status === true) {
         setSwapExecuting(false);
         navigation.navigate('Transactions');

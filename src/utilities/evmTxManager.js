@@ -154,9 +154,20 @@ export const fustionEvmTxManager = async (chainName, fromAddress, amount, toAddr
         throw lastError;
     }
 
+    const resolveGasPrice = (feeData) => {
+        if (feeData?.gasPrice) return feeData.gasPrice;
+        if (feeData?.maxFeePerGas) return feeData.maxFeePerGas;
+        if (feeData?.lastBaseFeePerGas) {
+            return feeData.lastBaseFeePerGas.add(
+                feeData.maxPriorityFeePerGas || ethers.utils.parseUnits('2', 'gwei')
+            );
+        }
+        throw new Error('Failed to fetch gas price from network');
+    };
+
     async function prepareUnsignedTxForNativeSign(config) {
-        const [nonce, feeData, gasLimit] = await withRpcFallback((provider) =>
-            Promise.all([
+        const [nonce, baseGasPrice, gasLimit] = await withRpcFallback(async (provider) => {
+            const [n, feeData, g] = await Promise.all([
                 provider.getTransactionCount(fromAddress, 'pending'),
                 provider.getFeeData(),
                 provider.estimateGas({
@@ -165,9 +176,10 @@ export const fustionEvmTxManager = async (chainName, fromAddress, amount, toAddr
                     value: txParams.value,
                     data: txParams.data || '0x',
                 }),
-            ])
-        );
-        const gasPrice = feeData.gasPrice.mul(125).div(100);
+            ]);
+            return [n, resolveGasPrice(feeData), g];
+        });
+        const gasPrice = baseGasPrice.mul(125).div(100);
         const populatedTx = {
             nonce: ethers.utils.hexlify(nonce),
             gasPrice: ethers.utils.hexlify(gasPrice),
