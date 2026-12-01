@@ -51,6 +51,20 @@ export const WRAPPED_NATIVE = {
 const UNWRAP_WETH_FLAG = 1n << 247n;
 const isNativePlaceholder = (a) => [ZERO, '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'].includes(lc(a));
 
+// Wrapped native token that 1inch Fusion orders buy when the user asks for the native coin
+// (from @1inch/fusion-sdk CHAIN_TO_WRAPPER).
+export const WRAPPED_NATIVE = {
+  1: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+  10: '0x4200000000000000000000000000000000000006',
+  56: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+  137: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
+  8453: '0x4200000000000000000000000000000000000006',
+  42161: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1',
+  43114: '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7',
+};
+const UNWRAP_WETH_FLAG = 1n << 247n;
+const isNativePlaceholder = (a) => [ZERO, '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'].includes(lc(a));
+
 const routersFor = (chainId) => (UNISWAP_ROUTERS[Number(chainId)] || []);
 const trustedSpenders = (chainId) => [...routersFor(chainId), PERMIT2, ONEINCH_LOP];
 

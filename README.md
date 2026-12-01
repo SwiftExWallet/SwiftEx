@@ -1,79 +1,304 @@
-This is a new [**React Native**](https://reactnative.dev) project, bootstrapped using [`@react-native-community/cli`](https://github.com/react-native-community/cli).
+# SwiftEx Wallet
 
-# Getting Started
+Multi-chain crypto wallet for Ethereum, BNB, Polygon, Stellar DEX, and more.
 
->**Note**: Make sure you have completed the [React Native - Environment Setup](https://reactnative.dev/docs/environment-setup) instructions till "Creating a new application" step, before proceeding.
+![React Native](https://img.shields.io/badge/React%20Native-Platform-61DAFB?logo=react&logoColor=black)
+![Android](https://img.shields.io/badge/Android-supported-3DDC84?logo=android&logoColor=white)
+![iOS](https://img.shields.io/badge/iOS-supported-000000?logo=apple&logoColor=white)
+![Stellar SDK](https://img.shields.io/badge/Stellar-SDK-7D00FF?logo=stellar&logoColor=white)
+![WalletConnect](https://img.shields.io/badge/WalletConnect-v2-3B99FC?logo=walletconnect&logoColor=white)
+![License: Apache](https://img.shields.io/badge/License-Apache-yellow.svg)
 
-## Step 1: Start the Metro Server
+---
 
-First, you will need to start **Metro**, the JavaScript _bundler_ that ships _with_ React Native.
+## Table of Contents
 
-To start Metro, run the following command from the _root_ of your React Native project:
+- [Features](#features)
+- [Requirements](#requirements)
+- [Getting Started](#getting-started)
+- [Project Structure](#project-structure)
+- [Key Dependencies](#key-dependencies)
+- [Building for Production](#building-for-production)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+- [License](#license)
+
+---
+
+## Features
+
+- 🌐 **Multi-chain** — ETH, BNB, Polygon, Arbitrum, Optimism, Base, Avalanche, Stellar
+- ⭐ **Stellar DEX** — SDEX trading, AMM swaps, P&L dashboard, offers management
+- 🔗 **WalletConnect v2** — Connect to any EVM or Stellar dApp
+- 🌉 **Cross-chain bridge** — Allbridge, Rango, 1inch Fusion+
+- 🔒 **Biometric security** — Hardware-bound key storage (StrongBox / Secure Enclave)
+- 📊 **Portfolio tracking** — Real-time balances, P&L analytics, trade history
+- 💳 **USDC on/off ramp** — Fiat access via RampProvider and Banxa
+
+---
+
+## Requirements
+
+| Tool | Version |
+|---|---|
+| Node.js | ≥ 22.11 |
+| npm | ≥ 10 |
+| React Native CLI | latest |
+| Android Studio | Hedgehog or newer |
+| Xcode | 15+ |
+| CocoaPods | ≥ 1.15 |
+| Java (JDK) | 17 |
+| Ruby | ≥ 3.0 (iOS) |
+
+**Android SDK**
+
+- `minSdkVersion` 24
+- `compileSdkVersion` 36
+- `targetSdkVersion` 36
+- Build Tools 36.0.0
+- Kotlin 2.1.20
+
+**iOS**
+
+- Minimum deployment target: iOS 15.6
+
+---
+
+## Getting Started
+
+### 1. Clone the repo
 
 ```bash
-# using npm
-npm start
-
-# OR using Yarn
-yarn start
+git clone https://github.com/SwiftExWallet/SwiftEx.git
+cd SwiftEx
 ```
 
-## Step 2: Start your Application
-
-Let Metro Bundler run in its _own_ terminal. Open a _new_ terminal from the _root_ of your React Native project. Run the following command to start your _Android_ or _iOS_ app:
-
-### For Android
+### 2. Install dependencies
 
 ```bash
-# using npm
-npm run android
-
-# OR using Yarn
-yarn android
+npm install
 ```
 
-### For iOS
+### 3. Configure environment variables
+
+Create a `.env` file in the root directory:
+
+```env
+# RPC Endpoints
+BSC_RPC=https://bsc-dataseed.binance.org/
+MATIC_RPC=https://polygon-rpc.com/
+ETH_RPC=https://mainnet.infura.io/v3/YOUR_INFURA_KEY
+ETH_RPC_MAIN_NET=https://mainnet.infura.io/v3/YOUR_INFURA_KEY
+INFURA_RPC=https://mainnet.infura.io/v3/YOUR_INFURA_KEY
+
+# Stellar
+STELLAR_RPC=https://horizon.stellar.org
+STELLAR_EXPERT_URL=https://stellar.expert
+
+# Backend
+PROXY_BACKEND_URL=https://your-backend.com
+SERVER_BACKEND_URL=https://your-backend.com
+
+# App config
+USER_ENV=production
+APP_LOCAL_TOKEN=exchange_user_token
+FCM_TOKEN_KEY=fcm_token
+
+# Biometric challenge
+CHALLENGE_OPT_DATA=swiftex_wallet_v1
+
+# WalletConnect
+VPID_KEY=your_walletconnect_project_id
+
+# Smart Contracts
+ONE_TAP_CONTRACT_ADD=0xYourContractAddress
+ONE_TAP_USDC_ADD=0xYourUSDCAddress
+
+# Price APIs
+COIN_GECKO_PRICE_URL=https://api.coingecko.com/api/v3
+```
+
+> ⚠️ **Note:** Never commit `.env` to version control. Add it to `.gitignore`.
+
+### 4. iOS setup
 
 ```bash
-# using npm
-npm run ios
-
-# OR using Yarn
-yarn ios
+cd ios
+pod install
+cd ..
 ```
 
-If everything is set up _correctly_, you should see your new app running in your _Android Emulator_ or _iOS Simulator_ shortly provided you have set up your emulator/simulator correctly.
+### 5. Run the app
 
-This is one way to run your app — you can also run it directly from within Android Studio and Xcode respectively.
+**Android**
 
-## Step 3: Modifying your App
+```bash
+npx react-native run-android
+```
 
-Now that you have successfully run the app, let's modify it.
+**iOS**
 
-1. Open `App.tsx` in your text editor of choice and edit some lines.
-2. For **Android**: Press the <kbd>R</kbd> key twice or select **"Reload"** from the **Developer Menu** (<kbd>Ctrl</kbd> + <kbd>M</kbd> (on Window and Linux) or <kbd>Cmd ⌘</kbd> + <kbd>M</kbd> (on macOS)) to see your changes!
+```bash
+npx react-native run-ios
+```
 
-   For **iOS**: Hit <kbd>Cmd ⌘</kbd> + <kbd>R</kbd> in your iOS Simulator to reload the app and see your changes!
+**Start Metro separately**
 
-## Congratulations! :tada:
+```bash
+npx react-native start --reset-cache
+```
 
-You've successfully run and modified your React Native App. :partying_face:
+---
 
-### Now what?
+## Project Structure
 
-- If you want to add this new React Native code to an existing application, check out the [Integration guide](https://reactnative.dev/docs/integration-with-existing-apps).
-- If you're curious to learn more about React Native, check out the [Introduction to React Native](https://reactnative.dev/docs/getting-started).
+```
+SwiftEx/
+├── android/                    # Android native code
+│   └── app/src/main/java/
+│       └── com/app/
+│           ├── StorageModule.kt
+│           ├── StellarSigner.kt
+│           └── TransactionSigner.kt
+├── ios/
+│   └── test_app/
+│       ├── AppStorageModule.swift
+│       ├── StellarSigner.swift
+│       └── TransactionSigner.swift
+├── src/
+│   ├── biometrics/
+│   │   └── biometric.js
+│   ├── components/Redux/
+│   ├── Dashboard/
+│   │   ├── exchange/
+│   │   │   └── crypto-exchange-front-end-main/src/
+│   │   │       ├── pages/stellar/
+│   │   │       └── components/
+│   │   ├── reusables/
+│   │   │   └── PnlOverView.js
+│   │   ├── tokens/
+│   │   └── Wallets/
+│   ├── Routes/
+│   │   └── Navigation.js
+│   ├── utilities/
+│   │   ├── TokenUtils.js
+│   │   ├── NativeSign.js
+│   │   └── StellarUtils.js
+│   └── Screens/                # Splash, AppCheck, ThemeConfig
+└── .env                        # Environment variables (not committed)
+```
 
-# Troubleshooting
+---
 
-If you can't get this to work, see the [Troubleshooting](https://reactnative.dev/docs/troubleshooting) page.
+## Key Dependencies
 
-# Learn More
+| Package | Purpose |
+|---|---|
+| `@stellar/stellar-sdk` v16 | Stellar blockchain integration |
+| `ethers` v5 | EVM transaction building |
+| `@walletconnect/web3wallet` v2 | dApp connectivity |
+| `react-native-biometrics` | Hardware biometric auth |
+| `react-native-vision-camera` | QR code scanning |
+| `react-redux` | State management |
+| `@react-navigation/native` | Screen navigation |
+| `react-native-svg` | Charts and graphics |
+| `react-native-modal` | Bottom sheets / modals |
+| `react-native-snackbar` | Toast notifications |
 
-To learn more about React Native, take a look at the following resources:
+---
 
-- [React Native Website](https://reactnative.dev) - learn more about React Native.
-- [Getting Started](https://reactnative.dev/docs/environment-setup) - an **overview** of React Native and how setup your environment.
-- [Learn the Basics](https://reactnative.dev/docs/getting-started) - a **guided tour** of the React Native **basics**.
-- [Blog](https://reactnative.dev/blog) - read the latest official React Native **Blog** posts.
-- [`@facebook/react-native`](https://github.com/facebook/react-native) - the Open Source; GitHub **repository** for React Native.
+## Building for Production
+
+**Android (Release APK)**
+
+```bash
+cd android
+./gradlew assembleRelease
+# Output: android/app/build/outputs/apk/release/app-release.apk
+```
+
+**Android (Release AAB for Play Store)**
+
+```bash
+cd android
+./gradlew bundleRelease
+# Output: android/app/build/outputs/bundle/release/app-release.aab
+```
+
+**iOS (Archive for App Store)**
+
+```bash
+open ios/test_app.xcworkspace
+# Product → Archive → Distribute App
+```
+
+---
+
+## Troubleshooting
+
+<details>
+<summary><strong>Metro cache issues</strong></summary>
+
+```bash
+npx react-native start --reset-cache
+```
+</details>
+
+<details>
+<summary><strong>Android build fails — Firebase messaging</strong></summary>
+
+```bash
+rm -rf node_modules
+npm install
+cd android && ./gradlew clean && cd ..
+npx react-native run-android
+```
+</details>
+
+<details>
+<summary><strong>iOS pod issues</strong></summary>
+
+```bash
+cd ios
+pod deintegrate
+pod install
+cd ..
+```
+</details>
+
+<details>
+<summary><strong>Watchman permission error</strong></summary>
+
+```bash
+watchman watch-del-all
+watchman shutdown-server
+```
+</details>
+
+<details>
+<summary><strong>Gradle build slow</strong></summary>
+
+Add to `~/.gradle/gradle.properties`:
+
+```properties
+org.gradle.daemon=true
+org.gradle.parallel=true
+org.gradle.jvmargs=-Xmx4g
+```
+</details>
+
+---
+
+## Contributing
+
+1. Branch from `audit/security-fixes`
+2. Follow existing code patterns
+3. Never log private keys or mnemonics
+4. All wallet key operations must go through native modules
+5. Test on both Android and iOS before opening a PR
+
+---
+
+## License
+
+This project is licensed under the **Apache License 2.0.** — see the [LICENSE](LICENSE) file for details.

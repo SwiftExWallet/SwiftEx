@@ -31,6 +31,26 @@ export const isFusionOrderAccepted = async (chain, orderHash, attempts = 3) => {
     return false;
 };
 
+const ACCEPTED_ORDER_STATUSES = ['filled', 'executed', 'completed', 'partially_filled', 'pending'];
+
+export const isFusionOrderAccepted = async (chain, orderHash, attempts = 3) => {
+    if (!orderHash) return false;
+    for (let i = 0; i < attempts; i++) {
+        try {
+            const { res, err } = await proxyRequest(
+                `/v1/swap/1inch/orderStatus?chain=${encodeURIComponent(chain)}&orderHash=${encodeURIComponent(orderHash)}&swapProvider=ONEINCH_FUSION`,
+                PGET
+            );
+            const status = String(res?.status ?? res?.data?.status ?? res?.order?.status ?? '').toLowerCase();
+            if (!err?.status && ACCEPTED_ORDER_STATUSES.includes(status)) return true;
+        } catch (e) {
+            console.info('[isFusionOrderAccepted] status check failed:', e?.message);
+        }
+        if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2000));
+    }
+    return false;
+};
+
 export const GetFusionSwapQuote = async (fromBlockchain, fromTokenAddress, toBlockchain, toTokenAddress, amount, walletAddress, fromSymbol, toSymbol) => {
     try {
         const response = await proxyRequest('/v1/swap/1inch/fusion-plus/getSwapQuote', PPOST, {
