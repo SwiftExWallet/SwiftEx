@@ -3,10 +3,15 @@
 // whose receiver is 1inch's settlement (fee-taker) contract; every other shared check still runs
 // (see executeOrder.js). Fail closed: anything unexpected or undecodable throws.
 //
-// Allow-list source: 1inch/limit-order-settlement@b68b27b537079214ade923ed1fd54cd81cca668d
-// README.md "Deployments" + deployments/<chain>/(Simple)Settlement.json — the same address
-// 0x2Ad5004c60e16E54d5007C80CE329Adde5B51Ef5 on Ethereum (Settlement) and BNB Chain, Polygon,
-// Optimism, Base, Arbitrum, Avalanche (SimpleSettlement). RWA trades only on 1 and 56.
+// Allow-list sources (RWA trades only on 1 and 56):
+// - BNB Chain (56): 1inch/limit-order-settlement@b68b27b537079214ade923ed1fd54cd81cca668d README.md
+//   "Deployments" + deployments/bsc/SimpleSettlement.json — 0x2Ad5004c60e16E54d5007C80CE329Adde5B51Ef5.
+// - Ethereum (1): 0x399740157391a9f1bf4e9921a8834f9bc8f2678e. Fusion orders the backend builds for
+//   Ethereum pay this contract, not 0x2Ad5…1Ef5 (seen 2026-11-19; re-checked 2026-12-01 on a real
+//   AAPLx order, fixture __tests__/fixtures/fusionOrderEth.json). Checked against: Dune spellbook
+//   oneinch_meta_cfg_macro (Ethereum fusion_settlement_addresses); on-chain owner() is the same as
+//   1inch's Settlement 0x2Ad5…1Ef5 (0x9f8102b1…976a); its code has the fee-taker selectors
+//   postInteraction / getMakingAmount / getTakingAmount.
 import { ethers } from "ethers";
 import {
   TRAITS,
@@ -18,7 +23,7 @@ import {
 } from "./fusionExtension";
 
 export const ONEINCH_SETTLEMENT = {
-  1: ["0x2ad5004c60e16e54d5007c80ce329adde5b51ef5"],
+  1: ["0x399740157391a9f1bf4e9921a8834f9bc8f2678e"],
   56: ["0x2ad5004c60e16e54d5007c80ce329adde5b51ef5"],
 };
 

@@ -1,0 +1,85 @@
+{
+  "note": "Real buildFusionOrder response (public order fields only, never signed or submitted), Ethereum, AAPLx buy 50 USDC, captured 2026-12-01",
+  "capturedAtMs": 1796123536319,
+  "chainId": 1,
+  "wallet": "0x6ad7a4c1f113f65af139831d7d78eaac6b9a4ea0",
+  "typedData": {
+    "primaryType": "Order",
+    "types": {
+      "EIP712Domain": [
+        {
+          "name": "name",
+          "type": "string"
+        },
+        {
+          "name": "version",
+          "type": "string"
+        },
+        {
+          "name": "chainId",
+          "type": "uint256"
+        },
+        {
+          "name": "verifyingContract",
+          "type": "address"
+        }
+      ],
+      "Order": [
+        {
+          "name": "salt",
+          "type": "uint256"
+        },
+        {
+          "name": "maker",
+          "type": "address"
+        },
+        {
+          "name": "receiver",
+          "type": "address"
+        },
+        {
+          "name": "makerAsset",
+          "type": "address"
+        },
+        {
+          "name": "takerAsset",
+          "type": "address"
+        },
+        {
+          "name": "makingAmount",
+          "type": "uint256"
+        },
+        {
+          "name": "takingAmount",
+          "type": "uint256"
+        },
+        {
+          "name": "makerTraits",
+          "type": "uint256"
+        }
+      ]
+    },
+    "domain": {
+      "name": "1inch Aggregation Router",
+      "version": "6",
+      "chainId": 1,
+      "verifyingContract": "0x111111125421ca6dc452d289314280a0f8842a65"
+    },
+    "message": {
+      "maker": "0x6ad7a4c1f113f65af139831d7d78eaac6b9a4ea0",
+      "makerAsset": "0xa0b86991c6218b36c1d19d4a2e9eb0ce3606eb48",
+      "takerAsset": "0x9d275685dc284c8eb1c79f6aba7a63dc75ec890a",
+      "makerTraits": "62419173104490761595518734106350460423628846647969795918426613705807805546496",
+      "salt": "19590951249112923902411139921693165298970099091302426579367766219439314705013",
+      "makingAmount": "50000000",
+      "takingAmount": "139616172854591024",
+      "receiver": "0x399740157391a9f1bf4e9921a8834f9bc8f2678e"
+    }
+  },
+  "extension": "0x0000018d000000dc000000dc000000dc000000dc0000006e0000000000000000399740157391a9f1bf4e9921a8834f9bc8f2678e00bfc4000000b56b0eabeb0000b40185060100bfc400b4000000012c6406b09498030ae3416b66dc74db31d09524fa87b1f76ea9a11ae13b29f5c555d18bd45f0b94f54a968fc90ed87a54c23dc480b395770895ad27ad6b0d95399740157391a9f1bf4e9921a8834f9bc8f2678e00bfc4000000b56b0eabeb0000b40185060100bfc400b4000000012c6406b09498030ae3416b66dc74db31d09524fa87b1f76ea9a11ae13b29f5c555d18bd45f0b94f54a968fc90ed87a54c23dc480b395770895ad27ad6b0d95399740157391a9f1bf4e9921a8834f9bc8f2678e00000000000000000000000000000000000000000090cbe4bdd538d6e9b379bff5fe72c3d67a521de5000000012c646b0eab9106b09498030ae3416b66dc000074db31d09524fa87b1f700006ea9a11ae13b29f5c5550000d18bd45f0b94f54a968f0000c90ed87a54c23dc480b3000095770895ad27ad6b0d95000000000000000000000000000000000000000000000000000001f4f4c62eca59dd00",
+  "orderHash": "0x0cd26e7d0d3ca0a4fadc1c8d96d35771bd4325db5733616a12c02b9850c90f73",
+  "minReceived": "139616172854591024",
+  "amountUnits": "50000000",
+  "tokenIn": "0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48",
+  "tokenOut": "0x9d275685dc284c8eb1c79f6aba7a63dc75ec890a"
+}
