@@ -1,6 +1,14 @@
 import { NativeModules } from 'react-native';
 import { ethers } from 'ethers';
 import { CHAINS, isNativeTokenAddress } from './TokenUtils';
+import { createRpcPool } from './rpcPool';
+
+const APPROVE_FAILED = 'Token approval transaction failed.';
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const isInsufficientFunds = (e) =>
+  e?.code === 'INSUFFICIENT_FUNDS' || /insufficient funds/i.test(String(e?.message || ''));
+const isAlreadyKnown = (e) =>
+  /already known|known transaction|already imported|alreadyknown/i.test(String(e?.body || e?.message || ''));
 
 export async function ensureFusionAllowance(tokenAddress, walletAddress, amountBN, provider, chainId) {
   try {
@@ -14,69 +22,107 @@ export async function ensureFusionAllowance(tokenAddress, walletAddress, amountB
       return { status: true, error: 'No approval required.' };
     }
 
-    const rpcProvider = new ethers.providers.JsonRpcProvider(CHAINS[provider].rpcUrl);
-    const contract = new ethers.Contract(tokenAddress, erc20AllowanceAbi, rpcProvider);
-    const allowance = await contract.allowance(walletAddress, limitOrderProtocol);
+    const pool = createRpcPool(CHAINS[provider], chainId);
+    const iface = new ethers.utils.Interface(erc20AllowanceAbi);
+    const readAllowance = () => pool.call((p) =>
+      new ethers.Contract(tokenAddress, erc20AllowanceAbi, p).allowance(walletAddress, limitOrderProtocol));
+
+    const allowance = await readAllowance();
     if (ethers.BigNumber.from(allowance).gte(amountBN)) {
       return { status: true, alreadyApproved: true };
     }
 
-    const iface = new ethers.utils.Interface(erc20AllowanceAbi);
+    const waitForApprove = async (hash, approveAmount) => {
+      const deadline = Date.now() + 60_000;
+      while (Date.now() < deadline) {
+        try {
+          const receipt = await pool.call((p) => p.getTransactionReceipt(hash));
+          if (receipt?.blockNumber) {
+            if (receipt.status === 0) throw new Error(APPROVE_FAILED);
+            const head = await pool.call((p) => p.getBlockNumber());
+            if (head - receipt.blockNumber + 1 >= 2) return;
+          }
+        } catch (error) {
+          if (error?.message === APPROVE_FAILED) throw error;
+          console.info('[ensureFusionAllowance] Receipt poll failed:', error?.message);
+        }
+        await sleep(3000);
+      }
+      console.info('[ensureFusionAllowance] No receipt in time, checking allowance');
+      const target = ethers.BigNumber.from(approveAmount);
+      for (let i = 0; i < 10; i++) {
+        try {
+          const current = ethers.BigNumber.from(await readAllowance());
+          if (target.isZero() ? current.isZero() : current.gte(target)) return;
+        } catch (error) {
+          console.info('[ensureFusionAllowance] Allowance check failed:', error?.message);
+        }
+        await sleep(3000);
+      }
+      throw new Error('Token approval was sent but could not be confirmed. Please try again.');
+    };
+
     const sendApprove = async (approveAmount) => {
       const data = iface.encodeFunctionData('approve', [limitOrderProtocol, approveAmount]);
 
-    let gasLimit = ethers.BigNumber.from('100000');
-    try {
-      const estimatedGas = await rpcProvider.estimateGas({
-        from: walletAddress,
+      let gasLimit = ethers.BigNumber.from('100000');
+      try {
+        const estimatedGas = await pool.call(
+          (p) => p.estimateGas({ from: walletAddress, to: tokenAddress, data, value: 0 }),
+          { isFinal: isInsufficientFunds }
+        );
+        gasLimit = estimatedGas.mul(120).div(100);
+      } catch (error) {
+        console.info('[ensureFusionAllowance] Gas estimation failed:', error);
+        if (isInsufficientFunds(error)) throw error;
+      }
+
+      const nonce = await pool.call((p) => p.getTransactionCount(walletAddress, 'pending'));
+      const feeData = await pool.call((p) => p.getFeeData());
+      let gasPrice;
+      if (feeData.gasPrice) {
+        gasPrice = feeData.gasPrice;
+      } else if (feeData.maxFeePerGas) {
+        gasPrice = feeData.maxFeePerGas;
+      } else if (feeData.lastBaseFeePerGas) {
+        gasPrice = feeData.lastBaseFeePerGas.add(
+          feeData.maxPriorityFeePerGas || ethers.utils.parseUnits('2', 'gwei')
+        );
+      } else {
+        gasPrice = await pool.call((p) => p.getGasPrice());
+      }
+      gasPrice = gasPrice.mul(120).div(100);
+
+      const transaction = {
+        nonce: ethers.utils.hexlify(nonce),
+        gasPrice: ethers.utils.hexlify(gasPrice),
+        gasLimit: ethers.utils.hexlify(gasLimit),
         to: tokenAddress,
+        value: '0x0',
         data,
-        value: 0,
-      });
-      gasLimit = estimatedGas.mul(120).div(100);
-    } catch (error) {
-      console.info('[ensureFusionAllowance] Gas estimation failed:', error);
-      if (error.message?.includes('Insufficient funds')) throw error;
-    }
+      };
 
-    const nonce = await rpcProvider.getTransactionCount(walletAddress, 'pending');
-    const feeData = await rpcProvider.getFeeData();
-    let gasPrice;
-    if (feeData.gasPrice) {
-      gasPrice = feeData.gasPrice;
-    } else if (feeData.maxFeePerGas) {
-      gasPrice = feeData.maxFeePerGas;
-    } else if (feeData.lastBaseFeePerGas) {
-      gasPrice = feeData.lastBaseFeePerGas.add(
-        feeData.maxPriorityFeePerGas || ethers.utils.parseUnits('2', 'gwei')
+      const signedTx = await NativeModules.TransactionSigner.signTransaction(
+        'eth',
+        walletAddress,
+        JSON.stringify(transaction),
+        chainId
       );
-    } else {
-      gasPrice = await rpcProvider.getGasPrice();
-    }
-    gasPrice = gasPrice.mul(120).div(100);
+      let rawTransaction = signedTx.signedTx;
+      if (rawTransaction.startsWith('0x0x')) {
+        rawTransaction = rawTransaction.replace(/^0x/, '');
+      }
 
-    const transaction = {
-      nonce: ethers.utils.hexlify(nonce),
-      gasPrice: ethers.utils.hexlify(gasPrice),
-      gasLimit: ethers.utils.hexlify(gasLimit),
-      to: tokenAddress,
-      value: '0x0',
-      data,
-    };
-
-    const signedTx = await NativeModules.TransactionSigner.signTransaction(
-      'eth',
-      walletAddress,
-      JSON.stringify(transaction),
-      chainId
-    );
-    let rawTransaction = signedTx.signedTx;
-    if (rawTransaction.startsWith('0x0x')) {
-      rawTransaction = rawTransaction.replace(/^0x/, '');
-    }
-
-      const hash = await rpcProvider.send('eth_sendRawTransaction', [rawTransaction]);
-      await rpcProvider.waitForTransaction(hash, 2, 60_000);
+      const localHash = ethers.utils.keccak256(rawTransaction);
+      const hash = await pool.call(async (p) => {
+        try {
+          return await p.send('eth_sendRawTransaction', [rawTransaction]);
+        } catch (error) {
+          if (isAlreadyKnown(error)) return localHash;
+          throw error;
+        }
+      }, { isFinal: isInsufficientFunds });
+      await waitForApprove(hash, approveAmount);
       return hash;
     };
 

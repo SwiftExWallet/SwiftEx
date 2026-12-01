@@ -9,7 +9,27 @@ import { ensureFusionAllowance } from './FusionAllowance';
 import { fustionEvmTxManager } from './evmTxManager';
 import { getSafeErrorMessage } from './errorSanitizer';
 import { ENVIRONMENT } from '../Dashboard/constants';
-import { assertFusionOrder, assertNativeOrderTx } from './swapGuard';
+import { assertFusionOrder, assertNativeOrderTx, readNativeOrder } from './swapGuard';
+
+const ACCEPTED_ORDER_STATUSES = ['filled', 'executed', 'completed', 'partially_filled', 'pending'];
+
+export const isFusionOrderAccepted = async (chain, orderHash, attempts = 3) => {
+    if (!orderHash) return false;
+    for (let i = 0; i < attempts; i++) {
+        try {
+            const { res, err } = await proxyRequest(
+                `/v1/swap/1inch/orderStatus?chain=${encodeURIComponent(chain)}&orderHash=${encodeURIComponent(orderHash)}&swapProvider=ONEINCH_FUSION`,
+                PGET
+            );
+            const status = String(res?.status ?? res?.data?.status ?? res?.order?.status ?? '').toLowerCase();
+            if (!err?.status && ACCEPTED_ORDER_STATUSES.includes(status)) return true;
+        } catch (e) {
+            console.info('[isFusionOrderAccepted] status check failed:', e?.message);
+        }
+        if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2000));
+    }
+    return false;
+};
 
 const ACCEPTED_ORDER_STATUSES = ['filled', 'executed', 'completed', 'partially_filled', 'pending'];
 
@@ -284,7 +304,24 @@ const PripareFusionPlusNativeSwap = async (fromBlockchain,toBlockchain,fromToken
     }
 };
 
-export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, amount) {
+const fetchFusionOrderExtension = async (chain, orderHash, attempts = 5) => {
+    for (let i = 0; i < attempts; i++) {
+        try {
+            const { res } = await proxyRequest(
+                `/v1/swap/1inch/orderStatus?chain=${encodeURIComponent(chain)}&orderHash=${encodeURIComponent(orderHash)}&swapProvider=ONEINCH_FUSION`,
+                PGET
+            );
+            const extension = res?.extension ?? res?.data?.extension ?? res?.order?.extension;
+            if (typeof extension === 'string' && extension.length > 2) return extension;
+        } catch (e) {
+            console.info('[fetchFusionOrderExtension] status check failed:', e?.message);
+        }
+        if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2000));
+    }
+    return undefined;
+};
+
+export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, amount, minTakingAmount) {
     try {
         const fusionPlusNative = await PripareFusionPlusNativeSwap(fromToken.chain, toToken.chain, fromToken.address, toToken.address, state?.wallet?.address,ethers.utils.parseUnits(amount, fromToken?.decimals));
         if (fusionPlusNative.status === false) {
@@ -300,11 +337,58 @@ export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, am
         const txData = fusionPlusNative.response.transaction.data;
         const toAddress = fusionPlusNative.response.transaction.to;
         const amountInWei = fusionPlusNative.response.transaction.value || "0";
-        // Only deposit to a known order contract, and only the amount the user entered.
-        assertNativeOrderTx(fusionPlusNative.response.transaction, {
+        const orderHash = fusionPlusNative.response.orderHash;
+        const srcChain = fromToken.chain === "BNB" ? "BSC" : fromToken.chain;
+        const crossChain = fromToken.chain !== toToken.chain;
+
+        let acceptedMinimum = minTakingAmount;
+        if (!crossChain && minTakingAmount != null) {
+            const draft = readNativeOrder(fusionPlusNative.response.transaction);
+            if (ethers.BigNumber.from(draft.takingAmount).lt(ethers.BigNumber.from(minTakingAmount))) {
+                acceptedMinimum = draft.takingAmount;
+            }
+        }
+        const guardOpts = {
             chainId: fromToken.chainId,
             amountWei: ethers.utils.parseUnits(amount, fromToken?.decimals),
+            wallet: fromAddress,
+            toToken,
+            crossChain,
+            minTakingAmount: acceptedMinimum,
+        };
+
+        const checked = assertNativeOrderTx(fusionPlusNative.response.transaction, {
+            ...guardOpts,
+            extension: fusionPlusNative.response.extension,
+            allowMissingExtension: true,
         });
+
+        const q = fusionPlusNative.response.quote || {};
+        const outRaw = crossChain ? q.dstTokenAmount : q.toTokenAmount;
+        const stored = await ShortTermStorage.syncTx({
+            quoteId: q.quoteId ? q.quoteId : "null",
+            txHash: orderHash,
+            walletAddress: fromAddress,
+            fromAddress: fromAddress,
+            toAddress: fromAddress,
+            provider: "ONEINCH_FUSION",
+            fromChain: srcChain,
+            fromToken: fromToken.symbol,
+            toChain: toToken.chain === "BNB" ? "BSC" : toToken.chain,
+            toToken: toToken.symbol,
+            amountIn: amount,
+            amountOut: outRaw ? ethers.utils.formatUnits(outRaw, toToken?.decimals) : amount,
+            txType: "Swap",
+            fromTokenMetaData: fromToken.address
+        });
+        if (stored?.status !== true) {
+            throw new Error("Could not record the swap. Nothing was sent; please try again.");
+        }
+
+        if (checked?.needsExtension) {
+            const extension = await fetchFusionOrderExtension(srcChain, orderHash);
+            assertNativeOrderTx(fusionPlusNative.response.transaction, { ...guardOpts, extension });
+        }
 
         console.info(`Initiating transaction via Native Signer on ${chainName}...`);
         const result = await fustionEvmTxManager(
@@ -323,53 +407,21 @@ export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, am
 
         const submitResult = await proxyRequest("/v1/swap/1inch/submitFusionPlusNativeOrder",
             PPOST, {
-            orderHash: fusionPlusNative.response.orderHash,
+            orderHash,
             txHash: result.txResponse.hash,
-            srcChain: fromToken.chain==="BNB"?"BSC":fromToken.chain
+            srcChain
         });
         if (submitResult.err) {
-            const safeNativeSubmitError = getSafeErrorMessage(submitResult.err.message, "Swap failed");
+            const safeNativeSubmitError = getSafeErrorMessage(
+                submitResult.err.message,
+                "Your deposit was sent, but the swap could not be confirmed. Check Transactions before retrying."
+            );
             CustomInfoProvider.show("error", "!Opps", safeNativeSubmitError);
             return {
                 status: false,
                 error: safeNativeSubmitError
             };
         } else {
-            if(submitResult.res.typeTx==="fusion"){
-                await ShortTermStorage.syncTx({
-                quoteId: fusionPlusNative.response.quote.quoteId?fusionPlusNative.response.quote.quoteId:"null",
-                txHash: fusionPlusNative.response.orderHash,
-                walletAddress: state?.wallet?.address,
-                fromAddress: state?.wallet?.address,
-                toAddress: state?.wallet?.address,
-                provider: "ONEINCH_FUSION",
-                fromChain: fromToken.chain==="BNB"?"BSC":fromToken.chain,
-                fromToken: fromToken.symbol,
-                toChain: toToken.chain==="BNB"?"BSC":toToken.chain,
-                toToken: toToken.symbol,
-                amountIn: amount,
-                amountOut: amount,
-                txType: "Swap",
-                fromTokenMetaData:fromToken.address
-            })
-            }else{
-                await ShortTermStorage.syncTx({
-                quoteId: fusionPlusNative.response.quote.quoteId,
-                txHash: fusionPlusNative.response.orderHash,
-                walletAddress: state?.wallet?.address,
-                fromAddress: state?.wallet?.address,
-                toAddress: state?.wallet?.address,
-                provider: "ONEINCH_FUSION_PLUS",
-                fromChain: fromToken.chain==="BNB"?"BSC":fromToken.chain,
-                fromToken: fromToken.symbol,
-                toChain: toToken.chain==="BNB"?"BSC":toToken.chain,
-                toToken: toToken.symbol,
-                amountIn: amount,
-                amountOut: ethers.utils.formatUnits(fusionPlusNative.response.quote.dstTokenAmount, toToken?.decimals),
-                txType: "Swap",
-                fromTokenMetaData:fromToken.address
-            })
-            }
             CustomInfoProvider.show("success", "Hurray", "Swap successful!");
             return {
                 status: true,

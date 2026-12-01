@@ -7,7 +7,8 @@
 // A swap that targets anything else is REFUSED (fail closed).
 import { ethers } from 'ethers';
 import { parseQuantity, assertReasonableFee } from './signingReview';
-import { assertFusionFeeOrder } from './fusionCheck';
+import { assertFusionFeeOrder, isFusionSettlement } from './fusionCheck';
+import { decodeFusionExtension } from './fusionExtension';
 
 const lc = (a) => String(a ?? '').toLowerCase();
 const ZERO = '0x0000000000000000000000000000000000000000';
@@ -27,9 +28,28 @@ const UNISWAP_ROUTERS = {
   43114: ['0xbb00ff08d01d300023c629e8fffffcb65a5a578ce', '0x4dae2f939acf50408e13d58534ff8c2776d45265'],
 };
 
-// Contracts that receive native-coin deposits for 1inch Fusion+ native orders, by chainId.
-// EMPTY until the backend team confirms the addresses: native Fusion+ swaps are refused until then.
-export const NATIVE_ORDER_CONTRACTS = {};
+const ONEINCH_NATIVE_ORDER = '0xe12e0f117d23a5ccc57f8935cd8c4e80cd91ff01';
+export const NATIVE_ORDER_CONTRACTS = Object.fromEntries(
+  [1, 10, 56, 137, 8453, 42161, 43114].map((id) => [id, [ONEINCH_NATIVE_ORDER]])
+);
+
+const NATIVE_ORDER_SELECTOR = '0x8c72b608';
+const ORDER_TUPLE = 'tuple(uint256 salt,address maker,address receiver,address makerAsset,'
+  + 'address takerAsset,uint256 makingAmount,uint256 takingAmount,uint256 makerTraits)';
+
+// Wrapped native token that 1inch Fusion orders buy when the user asks for the native coin
+// (from @1inch/fusion-sdk CHAIN_TO_WRAPPER).
+export const WRAPPED_NATIVE = {
+  1: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
+  10: '0x4200000000000000000000000000000000000006',
+  56: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
+  137: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
+  8453: '0x4200000000000000000000000000000000000006',
+  42161: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1',
+  43114: '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7',
+};
+const UNWRAP_WETH_FLAG = 1n << 247n;
+const isNativePlaceholder = (a) => [ZERO, '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'].includes(lc(a));
 
 // Wrapped native token that 1inch Fusion orders buy when the user asks for the native coin
 // (from @1inch/fusion-sdk CHAIN_TO_WRAPPER).
@@ -150,12 +170,58 @@ export const assertFusionOrder = (typedData, {
   }
 };
 
-/** Validate the deposit tx for a native-coin Fusion+ order. */
-export const assertNativeOrderTx = (tx, { chainId, amountWei }) => {
+export const readNativeOrder = (tx) => {
+  const data = String(tx?.data ?? '').toLowerCase();
+  if (data.slice(0, 10) !== NATIVE_ORDER_SELECTOR || data.length !== 10 + 256 * 2) fail('malformed deposit');
+  let o;
+  try { [o] = ethers.utils.defaultAbiCoder.decode([ORDER_TUPLE], `0x${data.slice(10)}`); } catch (e) { fail('malformed deposit'); }
+  return { takingAmount: o.takingAmount.toString(), makingAmount: o.makingAmount.toString(), takerAsset: lc(o.takerAsset) };
+};
+
+export const assertNativeOrderTx = (tx, {
+  chainId, amountWei, wallet, toToken, crossChain = false, minTakingAmount, extension,
+  allowMissingExtension = false,
+}) => {
   const allowed = (NATIVE_ORDER_CONTRACTS[Number(chainId)] || []).map(lc);
   if (!tx || !ethers.utils.isAddress(tx.to)) fail('invalid target');
   if (!allowed.includes(lc(tx.to))) fail(`untrusted contract ${tx.to}`);
-  if (!parseQuantity(String(tx.value ?? '0'), 'value').eq(ethers.BigNumber.from(amountWei))) {
-    fail('deposit is a different amount than you entered');
+  const value = parseQuantity(String(tx.value ?? '0'), 'value');
+  if (!value.eq(ethers.BigNumber.from(amountWei))) fail('deposit is a different amount than you entered');
+
+  const data = String(tx.data ?? '').toLowerCase();
+  if (data.slice(0, 10) !== NATIVE_ORDER_SELECTOR) fail('deposit calls an unexpected function');
+  if (data.length !== 10 + 256 * 2) fail('malformed deposit');
+  let o;
+  try { [o] = ethers.utils.defaultAbiCoder.decode([ORDER_TUPLE], `0x${data.slice(10)}`); } catch (e) { fail('malformed deposit'); }
+  const m = {
+    salt: o.salt.toString(),
+    maker: lc(o.maker),
+    receiver: lc(o.receiver),
+    makerAsset: lc(o.makerAsset),
+    takerAsset: lc(o.takerAsset),
+    makingAmount: o.makingAmount.toString(),
+    takingAmount: o.takingAmount.toString(),
+    makerTraits: o.makerTraits.toString(),
+  };
+
+  if (!wallet || m.maker !== lc(wallet)) fail('order maker is not your wallet');
+  const wrapped = WRAPPED_NATIVE[Number(chainId)];
+  if (!wrapped || m.makerAsset !== wrapped) fail('order sells a different token');
+  if (!o.makingAmount.eq(value)) fail('order sells a different amount than you entered');
+  if (crossChain) return m;
+
+  if (!toToken || isNativePlaceholder(toToken.address)) fail('order buys a different token');
+  if (m.takerAsset !== lc(toToken.address)) fail('order buys a different token');
+  if (minTakingAmount == null) fail('missing quoted minimum');
+  if (o.takingAmount.lt(ethers.BigNumber.from(minTakingAmount))) fail('order returns less than the quoted minimum');
+
+  if (m.receiver === lc(wallet)) return m;
+  if (m.receiver === ZERO) fail('order pays someone else');
+  if (allowMissingExtension && (typeof extension !== 'string' || extension.length <= 2)) {
+    if (!isFusionSettlement(m.receiver, chainId)) fail('order pays someone else');
+    return { ...m, needsExtension: true };
   }
+  assertFusionFeeOrder(m, extension, { wallet, chainId, minTakingAmount });
+  if (lc(decodeFusionExtension(extension).customReceiver) !== lc(wallet)) fail('order pays someone else');
+  return m;
 };

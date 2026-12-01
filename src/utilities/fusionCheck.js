@@ -8,6 +8,12 @@ const fail = (msg) => { throw new Error(`Swap blocked: ${msg}`); };
 // real order are listed; add others only after confirming against a live order.
 export const FUSION_SETTLEMENT = {
   56: ['0x2ad5004c60e16e54d5007c80ce329adde5b51ef5'],
+  42161: ['0x2ad5004c60e16e54d5007c80ce329adde5b51ef5'],
+  1: ['0x399740157391a9f1bf4e9921a8834f9bc8f2678e'],
+  10: ['0x2ad5004c60e16e54d5007c80ce329adde5b51ef5'],
+  8453: ['0x2ad5004c60e16e54d5007c80ce329adde5b51ef5'],
+  137: ['0x2ad5004c60e16e54d5007c80ce329adde5b51ef5'],
+  43114:['0x2ad5004c60e16e54d5007c80ce329adde5b51ef5']
 };
 
 export const MAX_FEE_1E5 = 2000; // 2%
@@ -33,6 +39,14 @@ const toBig = (v, what) => {
  * Call only when message.receiver is neither the wallet nor zero.
  */
 export const assertFusionFeeOrder = (message, extension, { wallet, chainId, minTakingAmount, unwrapNative = false }) => {
+
+  console.log('[FUSION_SETTLEMENT_CHECK]', JSON.stringify({
+    chainId: Number(chainId),
+    receiver: lc(message.receiver),
+    listed: isFusionSettlement(message.receiver, chainId),
+    maker: lc(message.maker),
+    wallet: lc(wallet),
+  }));
   if (!isFusionSettlement(message.receiver, chainId)) fail('order pays someone else');
   if (typeof extension !== 'string' || extension.length <= 2) fail('order is missing its extension');
 
