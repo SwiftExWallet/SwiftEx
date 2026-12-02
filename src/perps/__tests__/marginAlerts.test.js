@@ -9,6 +9,7 @@ import {
   positionCollateral,
   marginModelFor,
   liqDistance,
+  displayLiqPrice,
 } from "../utils/liqMath";
 import { buildSnapshot, contractReason, SNAPSHOT_REASONS } from "../alerts/snapshot";
 import { createAlertsSyncer, createForceDebouncer, RATE_MAX, RATE_WINDOW_MS } from "../alerts/syncer";
@@ -289,5 +290,21 @@ describe("alert tap routing", () => {
     expect(getPerpsScreenAction()).toBeNull();
     requestPerpsScreenAction({ action: "open" });
     expect(getPerpsScreenAction()).toBeNull();
+  });
+});
+
+describe("row liquidation price", () => {
+  const iso = { symbol: "ETHUSDT", positionAmt: "0.003", entryPrice: "2000", markPrice: "2000", marginType: "isolated", isolatedWallet: "0.6", positionSide: "BOTH" };
+  const snap = { assets: [], positions: [{ symbol: "ETHUSDT", positionAmt: "0.003", marginType: "isolated", isolatedWallet: "0.6", maintMargin: "0.03" }] };
+  it("uses Aster's price when it gives one", () => {
+    expect(displayLiqPrice({ ...iso, liquidationPrice: "1810.5" }, snap)).toBe(1810.5);
+  });
+  it("falls back to the estimate when Aster reports 0", () => {
+    const v = displayLiqPrice({ ...iso, liquidationPrice: "0" }, snap);
+    // (0.6 - 0.003*2000) / (0.03/2000 - 0.003) = 1809.05
+    expect(v).toBeCloseTo(1809.05, 1);
+  });
+  it("is null without data", () => {
+    expect(displayLiqPrice(null, snap)).toBeNull();
   });
 });

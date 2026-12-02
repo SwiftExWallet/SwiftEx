@@ -147,3 +147,14 @@ export const marginModelFor = (p, snapAccount) => {
   return { ...base, collateral, isolated, asterLiq };
 };
 
+
+// Liquidation price to show on a position row: Aster's own when it gives one (> 0), else the
+// server-maths estimate (Aster's positionRisk can report "0" for isolated positions).
+// -> number or null
+export const displayLiqPrice = (p, snapAccount) => {
+  if (!p) return null;
+  const aster = num(p.liquidationPrice);
+  if (aster && aster > 0) return aster;
+  const model = marginModelFor(p, snapAccount);
+  return model ? estimateLiqPrice(model) : null;
+};

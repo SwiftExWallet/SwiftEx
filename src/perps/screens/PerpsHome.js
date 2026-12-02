@@ -33,7 +33,8 @@ import PositionsSection from "../components/PositionsSection";
 import AddMarginSheet from "../components/AddMarginSheet";
 import { DepositSheet, WithdrawSheet } from "../components/FundsSheets";
 import PerpsHistory from "../components/PerpsHistory";
-import { removePerpsAlertsDevice } from "../alerts/alertsClient";
+import { removePerpsAlertsDevice, snapshotAccountFrom } from "../alerts/alertsClient";
+import { displayLiqPrice } from "../utils/liqMath";
 import { usePerpsAccount } from "../hooks/usePerpsAccount";
 import { useDepositTracker, onPerpsBalance, clearDeposit, watchCredit, mayBeCredited } from "../storage/depositTracker";
 import { useWithdrawTracker, watchWithdraw, clearWithdraw } from "../storage/withdrawTracker";
@@ -220,6 +221,16 @@ const PerpsHome = () => {
   // The sheet follows the live row (key), so its numbers update with each 5 s poll.
   const [marginKey, setMarginKey] = useState(null);
   const [depositAmount, setDepositAmount] = useState(null);
+  // Row liquidation price: Aster's, or the estimate when Aster reports 0 (isolated positions).
+  const liqPrices = useMemo(() => {
+    const snap = snapshotAccountFrom(accountState.alertsRaw);
+    const out = {};
+    accountState.positions.forEach((p) => {
+      const v = displayLiqPrice(p, snap);
+      if (v) out[positionKey(p)] = v;
+    });
+    return out;
+  }, [accountState.positions, accountState.alertsRaw]);
   const marginFor = marginKey ? accountState.positions.find((p) => positionKey(p) === marginKey) || null : null;
   useEffect(() => {
     if (marginKey && accountState.updatedAt && !marginFor) setMarginKey(null); // position closed meanwhile
@@ -525,6 +536,7 @@ const PerpsHome = () => {
           marks={accountState.marks}
           onClosePosition={onClosePosition}
           onCancelOrder={onCancelOrder}
+          liqPrices={liqPrices}
           onAddMargin={(p) => setMarginKey(positionKey(p))}
           highlight={highlight}
           onLayout={(e) => {

@@ -12,7 +12,7 @@ const metaOf = (symbol) => (getCachedMarketMeta() || {})[symbol] || {};
 
 const absStr = (v) => (gt(v, "0") ? toPlain(v) : sub("0", v));
 
-const PositionRow = ({ p, mark, theme, onClose, onAddMargin }) => {
+const PositionRow = ({ p, mark, liq, theme, onClose, onAddMargin }) => {
   const meta = metaOf(p.symbol);
   const isLong = gt(p.positionAmt, "0");
   const lev = Number(p.leverage) || null;
@@ -69,7 +69,13 @@ const PositionRow = ({ p, mark, theme, onClose, onAddMargin }) => {
         <Cell
           theme={theme}
           label="Liq. price"
-          value={isPositive(p.liquidationPrice) ? `$${formatPrice(p.liquidationPrice, meta.tickSize)}` : "—"}
+          value={
+            isPositive(p.liquidationPrice)
+              ? `$${formatPrice(p.liquidationPrice, meta.tickSize)}`
+              : liq
+              ? `$${formatPrice(String(liq), meta.tickSize)}`
+              : "—"
+          }
         />
         <Cell
           theme={theme}
@@ -138,7 +144,7 @@ const OrderRow = ({ o, theme, onCancel }) => {
 // Positions + open orders on the Perps tab.
 // highlight: { key, pulse, strength } glows that row (after "View position"); onRowLayout(key, y)
 // reports each row's y inside this section, onLayout the section's own layout (for scrolling).
-const PositionsSection = ({ theme, positions, openOrders, marks, onClosePosition, onCancelOrder, onAddMargin, highlight, onRowLayout, onLayout }) => {
+const PositionsSection = ({ theme, positions, openOrders, marks, liqPrices, onClosePosition, onCancelOrder, onAddMargin, highlight, onRowLayout, onLayout }) => {
   if (!positions.length && !openOrders.length) return null;
   const glow = (key) => (highlight && highlight.key === key ? highlight : null);
   const wrap = (key, child) => {
@@ -162,7 +168,7 @@ const PositionsSection = ({ theme, positions, openOrders, marks, onClosePosition
         <>
           <Text style={[styles.title, { color: theme.headingTx }]}>Positions</Text>
           {positions.map((p) =>
-            wrap(positionKey(p), <PositionRow p={p} mark={marks[p.symbol]} theme={theme} onClose={onClosePosition} onAddMargin={onAddMargin} />)
+            wrap(positionKey(p), <PositionRow p={p} mark={marks[p.symbol]} liq={liqPrices ? liqPrices[positionKey(p)] : null} theme={theme} onClose={onClosePosition} onAddMargin={onAddMargin} />)
           )}
         </>
       ) : null}
