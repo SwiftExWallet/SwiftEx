@@ -8,6 +8,11 @@
 import { isValid, toUnits, toPlain, mul, gt, sub } from "../utils/decimal";
 
 export const MAX_POSITIONS = 10;
+
+// POST /v1/snapshot `reason` values the server accepts. Internal trigger names map onto them;
+// anything else (poll, pull-to-refresh, alert switches…) happens in the foreground.
+export const SNAPSHOT_REASONS = ["foreground", "background", "order", "close", "margin", "deposit", "withdraw", "leverage", "push"];
+export const contractReason = (reason) => (SNAPSHOT_REASONS.includes(reason) ? reason : "foreground");
 // Collateral haircut used when Aster's assetIndex gave none for a non-stable asset. Conservative
 // (Aster's own BNB haircut was 0.95 on 2026-11-22).
 export const DEFAULT_DISCOUNT = "0.9";
@@ -96,6 +101,8 @@ const mapPositions = (account, positionRisk) => {
         maintMargin: maint === null ? "0" : str(maint),
         marginType,
       };
+      // Aster's own liquidation price (positionRisk), when it gives one: missing or "0" is left out.
+      if (nonZero(p.liquidationPrice) && gt(p.liquidationPrice, "0")) row.liquidationPrice = str(p.liquidationPrice);
       if (marginType === "isolated") {
         const w = isValid(p.isolatedWallet) ? p.isolatedWallet : acc && isValid(acc.isolatedWallet) ? acc.isolatedWallet : "0";
         row.isolatedWallet = str(w);

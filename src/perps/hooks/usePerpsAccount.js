@@ -33,7 +33,7 @@ const setStore = (patch) => {
 let current = null; // { agent, user, key }
 let inflight = null;
 let timer = null;
-let forceAlerts = false; // next completed refresh uploads the alerts snapshot without throttling
+let forceAlerts = null; // reason: the next completed refresh uploads the alerts snapshot at once
 const activeTokens = new Set();
 
 const keyOf = (agent, user) => (agent && user ? `${agent.address}|${user}` : null);
@@ -45,7 +45,7 @@ const refreshStore = () => {
   // Liquidation alerts: an explicit refresh (after an order / close / deposit / withdraw /
   // pull-to-refresh) uploads at once; the 5 s poll is throttled inside syncPerpsAlerts.
   const alertsForce = forceAlerts;
-  forceAlerts = false;
+  forceAlerts = null;
   setStore({ loading: true });
   inflight = (async () => {
     const [acc, pos, ord] = await Promise.all([
@@ -89,8 +89,8 @@ const refreshStore = () => {
     setStore(patch);
     if (fresh) {
       syncPerpsAlerts({
-        reason: alertsForce ? "refresh" : "poll",
-        force: alertsForce,
+        reason: alertsForce || "poll",
+        force: !!alertsForce,
         user,
         agent,
         raw: { account: acc.data, positionRisk: pos.data },
@@ -161,9 +161,11 @@ export const usePerpsAccount = ({ agent, user, active, onAgentInvalid }) => {
     };
   }, [active, key]);
 
-  const refresh = useCallback(() => {
+  // reason (alerts snapshot): order | close | margin | deposit | withdraw | leverage | push |
+  // foreground. Non-string arguments (e.g. used directly as an onPress handler) count as foreground.
+  const refresh = useCallback((reason) => {
     // If a poll is already running, the next refresh (≤5 s) carries the forced alerts upload.
-    forceAlerts = true;
+    forceAlerts = typeof reason === "string" && reason ? reason : "foreground";
     return refreshStore();
   }, []);
 
@@ -201,6 +203,7 @@ export const usePerpsAccount = ({ agent, user, active, onAgentInvalid }) => {
     error: mine ? snap.error : null,
     loading: mine ? snap.loading : false,
     alertsRaw: mine ? snap.alertsRaw : null,
+    updatedAt: mine ? snap.updatedAt : 0,
     marks,
     refresh,
   };

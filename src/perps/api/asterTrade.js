@@ -48,6 +48,18 @@ export const setMarginType = async (agent, user, symbol, marginType) => {
   return res;
 };
 
+// POST /fapi/v3/positionMargin — isolated positions only (TRADE, same permission as orders).
+// type 1 = add, 2 = reduce. positionSide only in Hedge Mode (LONG / SHORT); One-way mode = BOTH.
+// Reply: { amount, code: 200, msg, type }.
+export const MARGIN_ADD = 1;
+export const MARGIN_REDUCE = 2;
+export const modifyPositionMargin = (agent, user, { symbol, positionSide, amount, type = MARGIN_ADD }) => {
+  const params = { symbol, amount: String(amount), type: String(type) };
+  const ps = String(positionSide || "").toUpperCase();
+  if (ps === "LONG" || ps === "SHORT") params.positionSide = ps;
+  return signed(agent, user, "POST", "/fapi/v3/positionMargin", params);
+};
+
 // Full "open position" flow: leverage / margin type (only when changed) -> entry -> TP/SL.
 // TP/SL orders are really sent (closePosition=true, workingType MARK_PRICE) after the entry.
 // Returns { ok, step, error, code, entry, tpsl: [{type, ok, error}] }

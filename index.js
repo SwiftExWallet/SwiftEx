@@ -16,7 +16,17 @@ import { name as appName } from './app.json';
 import messaging from '@react-native-firebase/messaging';
 import { firebaseNotification } from './src/Dashboard/notifications/firebasePushMessages';
 import notifee, { EventType } from '@notifee/react-native';
-import { notePerpsAlertOpened } from './src/perps/alerts/notificationRoute';
+import { notePerpsAlertOpened, isPerpsAlert } from './src/perps/alerts/notificationRoute';
+// Any Perps liquidation push (foreground or background): send the alerts server a fresh snapshot.
+// Loaded lazily so other pushes don't load the Perps code. Never throws.
+const perpsPushSnapshot = async (remoteMessage) => {
+  try {
+    if (!isPerpsAlert(remoteMessage && remoteMessage.data)) return;
+    await require('./src/perps/alerts/alertsClient').onPerpsPushReceived(remoteMessage);
+  } catch (e) {
+    // ignore: the server keeps its last snapshot
+  }
+};
 async function requestPermission() {
   const authStatus = await messaging().requestPermission();
   const enabled =
@@ -31,10 +41,12 @@ async function requestPermission() {
 
 
 messaging().onMessage(async (remoteMessage) => {
+  perpsPushSnapshot(remoteMessage);
   await firebaseNotification(remoteMessage);
 });
 
 messaging().setBackgroundMessageHandler(async (remoteMessage) => {
+  const perpsSync = perpsPushSnapshot(remoteMessage);
   const hasData = remoteMessage.data && Object.keys(remoteMessage.data).length > 0;
   const hasNotification = !!remoteMessage.notification;
   if (!hasNotification && !hasData) {
@@ -44,6 +56,7 @@ messaging().setBackgroundMessageHandler(async (remoteMessage) => {
   if (!hasNotification) {
     await firebaseNotification(remoteMessage);
   }
+  await perpsSync; // keep the headless task alive until the snapshot is sent
 });
 
 notifee.onBackgroundEvent(async ({ type, detail }) => {

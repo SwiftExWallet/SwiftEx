@@ -30,6 +30,7 @@ import CoinLogo from "../components/CoinLogo";
 import { useAssetLogos } from "../hooks/useAssetLogos";
 import { useAppActive } from "../hooks/useAppActive";
 import PositionsSection from "../components/PositionsSection";
+import AddMarginSheet from "../components/AddMarginSheet";
 import { DepositSheet, WithdrawSheet } from "../components/FundsSheets";
 import PerpsHistory from "../components/PerpsHistory";
 import { removePerpsAlertsDevice } from "../alerts/alertsClient";
@@ -40,11 +41,17 @@ import { chainById, displayName } from "../api/asterAssets";
 import { cancelOrder, placeOrder, fetchMultiAssetsMode } from "../api/asterTrade";
 import { buildCloseOrder } from "../utils/orderMath";
 import { friendlyAsterError } from "../utils/asterErrors";
-import { showInfo } from "../utils/modalSafe";
+import { showInfo, whenModalsClear } from "../utils/modalSafe";
 import { startMultiAssetsFlow } from "../api/multiAssetsFlow";
 import { logPerpsError, getPerpsErrors, formatPerpsErrors, clearPerpsErrors } from "../utils/perpsLog";
 import { withTimeout } from "../utils/async";
-import { useFocusRequest, consumeFocus, findFocusTarget, getFocusRequest } from "../utils/positionFocus";
+import { useFocusRequest, consumeFocus, findFocusTarget, getFocusRequest, positionKey } from "../utils/positionFocus";
+import {
+  getPerpsScreenAction,
+  consumePerpsScreenAction,
+  onPerpsScreenAction,
+  findAlertPosition,
+} from "../alerts/notificationRoute";
 
 
 const MarketRow = React.memo(({ item, theme, onPress }) => {
@@ -128,7 +135,7 @@ const PerpsHome = () => {
         `${deposit.record.amount} ${displayName(deposit.record.asset || "USDT")} is now in your Perps balance.`
       );
       clearDeposit();
-      accountState.refresh();
+      accountState.refresh("deposit");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [depositCredited, sheet]);
@@ -180,7 +187,7 @@ const PerpsHome = () => {
       user: agentState.user,
       onDone: (enabled) => {
         if (enabled) setMultiAssets(true);
-        accountState.refresh();
+        accountState.refresh("leverage"); // margin mode changed
       },
     });
   };
@@ -188,7 +195,7 @@ const PerpsHome = () => {
   // Close position / cancel order. Never leaves the UI waiting; a lost reply is "unknown",
   // not "failed" (refresh and check before trying again).
   const actionBusy = useRef(false);
-  const runAction = async (title, fn) => {
+  const runAction = async (title, fn, reason = "order") => {
     if (actionBusy.current) return;
     actionBusy.current = true;
     try {
@@ -205,9 +212,37 @@ const PerpsHome = () => {
       showInfo("error", title, "Something went wrong. Check your positions and orders.");
     } finally {
       actionBusy.current = false;
-      accountState.refresh();
+      accountState.refresh(reason);
     }
   };
+
+  // ---- Add margin ----
+  // The sheet follows the live row (key), so its numbers update with each 5 s poll.
+  const [marginKey, setMarginKey] = useState(null);
+  const [depositAmount, setDepositAmount] = useState(null);
+  const marginFor = marginKey ? accountState.positions.find((p) => positionKey(p) === marginKey) || null : null;
+  useEffect(() => {
+    if (marginKey && accountState.updatedAt && !marginFor) setMarginKey(null); // position closed meanwhile
+  }, [marginKey, marginFor, accountState.updatedAt]);
+  const onMarginAdded = (amt) => {
+    setMarginKey(null);
+    accountState.refresh("margin"); // new margin + liquidation price, and an alerts snapshot
+    whenModalsClear(() => showInfo("success", "Margin added", `$${amt} added. The liquidation price is updating.`));
+  };
+  const onMarginResult = (r) => {
+    setMarginKey(null);
+    if (r.refresh) accountState.refresh("margin");
+    whenModalsClear(() => showInfo(r.type, r.title, r.msg));
+  };
+  // Cross: margin = Perps balance -> the Deposit sheet, pre-filled (snapshot "deposit" once credited).
+  const onMarginDeposit = (amt) => {
+    setMarginKey(null);
+    setDepositAmount(amt);
+    whenModalsClear(() => setSheet("deposit"));
+  };
+  useEffect(() => {
+    if (sheet !== "deposit") setDepositAmount(null);
+  }, [sheet]);
 
   // Hidden diagnostics: long-press the "Perps" title to read the last 20 Perps errors (no secrets).
   const showErrorLog = async () => {
@@ -229,7 +264,8 @@ const PerpsHome = () => {
         { text: "Cancel", style: "cancel" },
         {
           text: "Close",
-          onPress: () => runAction("Close position", () => placeOrder(agentState.agent, agentState.user, order)),
+          onPress: () =>
+            runAction("Close position", () => placeOrder(agentState.agent, agentState.user, order), "close"),
         },
       ]
     );
@@ -269,7 +305,7 @@ const PerpsHome = () => {
       // normal 5s poll.
       if (refreshedFor.current !== focusReq.at) {
         refreshedFor.current = focusReq.at;
-        accountState.refresh();
+        accountState.refresh("order");
       }
       return undefined;
     }
@@ -285,6 +321,35 @@ const PerpsHome = () => {
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusReq, isFocused, tradingEnabled, positions, openOrders]);
+
+  // ---- Tapped liquidation alert (usePerpsAlertsBridge) ----
+  // Waits for a poll newer than the tap, then: level 1/2 -> Add margin sheet on that position;
+  // level 3 / liquidated -> History (positions stay underneath).
+  const [alertAction, setAlertAction] = useState(() => getPerpsScreenAction());
+  useEffect(() => onPerpsScreenAction(() => setAlertAction(getPerpsScreenAction())), []);
+  const alertRefreshFor = useRef(null);
+  useEffect(() => {
+    if (!alertAction || !isFocused || !tradingEnabled) return;
+    if (!getPerpsScreenAction()) {
+      consumePerpsScreenAction(alertAction); // expired
+      return;
+    }
+    if (accountState.updatedAt < alertAction.at) {
+      if (alertRefreshFor.current !== alertAction.at) {
+        alertRefreshFor.current = alertAction.at;
+        accountState.refresh("push");
+      }
+      return;
+    }
+    consumePerpsScreenAction(alertAction);
+    if (alertAction.action === "review") {
+      setHistoryOpen(true);
+      return;
+    }
+    const target = findAlertPosition(alertAction, positions);
+    if (target) whenModalsClear(() => setMarginKey(positionKey(target)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertAction, isFocused, tradingEnabled, accountState.updatedAt]);
 
   // Tab badge: number of open positions (shared account poller; no extra requests).
   const positionCount = tradingEnabled ? positions.length : 0;
@@ -307,7 +372,7 @@ const PerpsHome = () => {
   const onRefresh = useCallback(() => {
     refresh();
     agentState.refreshAccount();
-    accountState.refresh();
+    accountState.refresh("foreground");
   }, [refresh, agentState, accountState]);
 
   const confirmReset = () => {
@@ -460,6 +525,7 @@ const PerpsHome = () => {
           marks={accountState.marks}
           onClosePosition={onClosePosition}
           onCancelOrder={onCancelOrder}
+          onAddMargin={(p) => setMarginKey(positionKey(p))}
           highlight={highlight}
           onLayout={(e) => {
             sectionY.current = e.nativeEvent.layout.y;
@@ -573,6 +639,20 @@ const PerpsHome = () => {
             perpsBalance={perpsBalance}
             multiAssets={multiAssets}
             onEnableMultiAssets={enableMultiAssets}
+            initialAmount={depositAmount}
+          />
+          <AddMarginSheet
+            visible={!!marginFor}
+            onClose={() => setMarginKey(null)}
+            theme={theme}
+            position={marginFor}
+            raw={accountState.alertsRaw}
+            available={accountState.account ? accountState.account.available : null}
+            agent={agentState.agent}
+            user={agentState.user}
+            onAdded={onMarginAdded}
+            onDeposit={onMarginDeposit}
+            onResult={onMarginResult}
           />
           {historyOpen ? (
             <PerpsHistory
@@ -600,7 +680,7 @@ const PerpsHome = () => {
             agent={agentState.agent}
             user={agentState.user}
             available={accountState.account ? accountState.account.available : null}
-            onWithdrawn={accountState.refresh}
+            onWithdrawn={() => accountState.refresh("withdraw")}
           />
         </>
       ) : null}

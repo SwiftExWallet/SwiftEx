@@ -13,9 +13,10 @@ import { fetchAccount, fetchPositions, fetchMultiAssetsMode } from "../api/aster
 import { asterFetch } from "../api/asterPublic";
 import { getUsableAgent } from "../hooks/usePerpsAgent";
 import { logPerpsError } from "../utils/perpsLog";
-import { createAlertsSyncer } from "./syncer";
+import { createAlertsSyncer, createForceDebouncer } from "./syncer";
 import { buildSnapshot, marginRatios } from "./snapshot";
 import { loadAlertPrefs, saveAlertsEnabled, saveMutedKeys } from "./prefs";
+import { isPerpsAlert } from "./notificationRoute";
 
 export { buildSnapshot };
 
@@ -23,6 +24,7 @@ export const PERPS_ALERTS_CHANNEL = "perps_alerts";
 export { PERPS_ALERT_TYPE } from "./notificationRoute";
 const TIMEOUT_MS = 10000;
 const WALLET_KEY = "perpsAlerts:lastWallet";
+const HAS_OPEN_KEY = "perpsAlerts:hasOpen"; // "1" while the last upload had open positions
 const MODE_TTL_MS = 10 * 60 * 1000;
 const PRICE_TTL_MS = 60 * 1000;
 const NO_DEPOSIT_CODE = -5050;
@@ -147,15 +149,23 @@ export const ensurePerpsAlertsChannel = () => {
   return channelReady;
 };
 
+const forcedSync = createForceDebouncer((opts) => syncer.sync({ ...opts, force: true }));
+
 // Upload the current open positions. `raw` = { account, positionRisk } when the caller already has
 // them (the Perps account poller); otherwise they are fetched with the stored trading key.
+// reason: foreground | background | order | close | margin | deposit | withdraw | leverage | push
+// (other names are sent as "foreground"). Forced uploads within 1.5 s are merged into one.
 export const syncPerpsAlerts = async ({ reason = "sync", force = false, user, agent, raw } = {}) => {
   try {
     if (!PERPS_ALERTS_ENABLED || !user) return { sent: false, skipped: "disabled" };
-    const r = await syncer.sync({ reason, force, user, agent, raw });
+    const r = force
+      ? await forcedSync({ reason, user, agent, raw })
+      : await syncer.sync({ reason, force, user, agent, raw });
     if (r.sent) {
       ensurePerpsAlertsChannel();
-      devLog(`snapshot sent (${reason}${force ? ", forced" : ""}): ${r.positions} position(s), token …${r.token6}`);
+      AsyncStorage.setItem(HAS_OPEN_KEY, r.positions > 0 ? "1" : "0").catch(() => {});
+      // Reason and position count only: never tokens, keys or signatures.
+      devLog(`snapshot sent: reason=${r.reason} positions=${r.positions}`);
     } else if (r.skipped !== "throttle" && r.skipped !== "unchanged") {
       devLog(`snapshot skipped (${reason}): ${r.skipped}`);
     }
@@ -214,6 +224,18 @@ export const setPerpsAlertMuted = async (user, key, muted) => {
   }
 };
 
+// Snapshot account (server view: assets with price/discount, maint margins) from polled data,
+// with the cached margin mode / prices. Used by the Add margin estimate. No Aster calls.
+export const snapshotAccountFrom = (raw) => {
+  if (!raw || !raw.account || !Array.isArray(raw.positionRisk)) return null;
+  return buildSnapshot({
+    account: raw.account,
+    positionRisk: raw.positionRisk,
+    multiAssets: modeCache ? modeCache.value : null,
+    prices: priceCache ? priceCache.map : null,
+  }).account;
+};
+
 // Rows for the sheet from data the Perps screen already polled ({ account, positionRisk }).
 // Uses the margin mode / prices cached by the last upload: no new Aster calls.
 export const alertsViewFrom = (raw) => {
@@ -227,3 +249,43 @@ export const alertsViewFrom = (raw) => {
   });
   return marginRatios(snap.account);
 };
+
+// ---- Outside the Perps screen (push handlers, background) ----------------------------------
+
+// Fresh snapshot for the wallet this device last uploaded for (no React state needed, so it works
+// from the FCM background handler too). Reads the account with the stored trading key.
+export const syncLastWalletSnapshot = async (reason) => {
+  try {
+    if (!PERPS_ALERTS_ENABLED) return { sent: false, skipped: "disabled" };
+    const user = await AsyncStorage.getItem(WALLET_KEY).catch(() => null);
+    if (!user) return { sent: false, skipped: "no-wallet" };
+    return await syncPerpsAlerts({ reason, force: true, user });
+  } catch (e) {
+    return { sent: false, skipped: "error" };
+  }
+};
+
+// Any Perps alert push (foreground or background): the server's view may be stale, so send the
+// truth at once. Other pushes are ignored. Never throws.
+export const onPerpsPushReceived = (remoteMessage) => {
+  try {
+    if (!isPerpsAlert(remoteMessage && remoteMessage.data)) return null;
+    return syncLastWalletSnapshot("push");
+  } catch (e) {
+    return null;
+  }
+};
+
+// Periodic background refresh (about every 15 min) — only while the last upload had an open
+// position. Meant for a background-fetch task; see the report: no such library is installed yet.
+export const backgroundPerpsSnapshot = async () => {
+  try {
+    if (!PERPS_ALERTS_ENABLED) return { sent: false, skipped: "disabled" };
+    const open = await AsyncStorage.getItem(HAS_OPEN_KEY).catch(() => null);
+    if (open !== "1") return { sent: false, skipped: "no-open-positions" };
+    return await syncLastWalletSnapshot("background");
+  } catch (e) {
+    return { sent: false, skipped: "error" };
+  }
+};
+

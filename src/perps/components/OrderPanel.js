@@ -388,6 +388,9 @@ const OrderPanel = ({ theme, symbol, baseAsset, meta, markPrice, maxLeverage, ag
       if (res.agentInvalid && agentState.onInvalid) agentState.onInvalid();
       if (!res.ok) {
         logPerpsError({ step: `order:${res.step || "?"}`, code: res.code, msg: res.error });
+        // Leverage / margin type were changed before the order failed: liquidation maths changed.
+        const levChanged = server.leverage !== leverage || server.marginType !== marginType;
+        if (res.step === "order" && !res.transport && levChanged && onPlaced) onPlaced("leverage");
         if (res.step === "order" && res.transport) {
           checkClientId = order.params.newClientOrderId;
           result = {
@@ -422,7 +425,7 @@ const OrderPanel = ({ theme, symbol, baseAsset, meta, markPrice, maxLeverage, ag
       // Shown in the perps result sheet (separate View / Done buttons), not the shared dialog.
       result = { sheet: { content, focus } };
       if (mounted.current) setAmount("");
-      if (onPlaced) onPlaced();
+      if (onPlaced) onPlaced("order");
     } catch (e) {
       logPerpsError({ step: "order:exception", msg: e && e.message ? e.message : String(e) });
       result = {
@@ -451,7 +454,7 @@ const OrderPanel = ({ theme, symbol, baseAsset, meta, markPrice, maxLeverage, ag
     if (checkClientId) {
       const st = await resolveUnknownOrder(checkClientId);
       if (mounted.current) setServerTick((t) => t + 1);
-      if (onPlaced && st.placed) onPlaced();
+      if (onPlaced && st.placed) onPlaced("order");
       showInfo(
         st.placed ? "success" : st.placed === false ? "error" : "info",
         st.placed ? "Order went through" : st.placed === false ? "Order not placed" : "Order status still unknown",

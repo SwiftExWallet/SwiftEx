@@ -1,8 +1,10 @@
 // App-level part of Perps liquidation alerts, mounted once by the Home tab navigator (after the
 // PIN unlock):
-//  - upload the open positions when the app starts and every time it comes back to the front
-//    (throttled in syncPerpsAlerts; skipped when the wallet has no Perps trading key);
-//  - open the Perps tab (and highlight the position) when a liquidation alert was tapped.
+//  - upload a fresh snapshot when the app starts and every time it comes back to the front
+//    (reason "foreground"; bursts merged, max 5/min; skipped when the wallet has no trading key);
+//  - open the Perps tab when a liquidation alert was tapped: level 1/2 -> that position with the
+//    Add margin sheet, level 3 / liquidated -> positions + History; then a "push" snapshot so the
+//    server gets the truth.
 import { useEffect, useRef } from "react";
 import { AppState } from "react-native";
 import notifee, { EventType } from "@notifee/react-native";
@@ -10,16 +12,22 @@ import { PERPS_ALERTS_ENABLED } from "../config";
 import { useMainEvmAddress } from "../hooks/usePerpsAgent";
 import { requestFocus } from "../utils/positionFocus";
 import { syncPerpsAlerts } from "./alertsClient";
-import { notePerpsAlertOpened, takePendingPerpsOpen, onPerpsOpenRequest } from "./notificationRoute";
+import {
+  notePerpsAlertOpened,
+  takePendingPerpsOpen,
+  onPerpsOpenRequest,
+  requestPerpsScreenAction,
+} from "./notificationRoute";
 
 export const usePerpsAlertsBridge = ({ navigation, perpsVisible }) => {
   const user = useMainEvmAddress();
 
   useEffect(() => {
     if (!PERPS_ALERTS_ENABLED || !user) return undefined;
-    syncPerpsAlerts({ reason: "app-start", user });
+    // Forced: the server needs a recent snapshotAt even when nothing changed.
+    syncPerpsAlerts({ reason: "foreground", force: true, user });
     const sub = AppState.addEventListener("change", (s) => {
-      if (s === "active") syncPerpsAlerts({ reason: "foreground", user });
+      if (s === "active") syncPerpsAlerts({ reason: "foreground", force: true, user });
     });
     return () => sub.remove();
   }, [user]);
@@ -41,6 +49,8 @@ export const usePerpsAlertsBridge = ({ navigation, perpsVisible }) => {
 
   const visibleRef = useRef(perpsVisible);
   visibleRef.current = perpsVisible;
+  const userRef = useRef(user);
+  userRef.current = user;
   useEffect(() => {
     if (!PERPS_ALERTS_ENABLED || !perpsVisible) return undefined;
     const open = () => {
@@ -49,7 +59,9 @@ export const usePerpsAlertsBridge = ({ navigation, perpsVisible }) => {
       if (!p) return;
       navigation.navigate("HomeScreen", { screen: "Perps" });
       // Same highlight as the order sheet's "View position" (expires if the row never appears).
-      if (p.symbol) requestFocus({ kind: "position", symbol: p.symbol, strength: "strong" });
+      if (p.symbol && p.action !== "review") requestFocus({ kind: "position", symbol: p.symbol, strength: "strong" });
+      requestPerpsScreenAction(p); // Add margin sheet / History, run by the Perps screen
+      if (userRef.current) syncPerpsAlerts({ reason: "push", force: true, user: userRef.current });
     };
     open(); // a tap recorded before the tabs were ready (cold start)
     return onPerpsOpenRequest(open);

@@ -1,11 +1,15 @@
 // Upload logic for liquidation alerts, with every side effect injected (unit tested with fakes).
 // Never throws to callers: every failure is logged and reported as { sent: false, skipped }.
-import { buildSnapshot, snapshotSignature, assetsNeedingPrice } from "./snapshot";
+import { buildSnapshot, snapshotSignature, assetsNeedingPrice, contractReason } from "./snapshot";
 
 export const THROTTLE_MS = 15 * 1000; // non-forced uploads: at most one per 15 s
 export const RESEND_MS = 5 * 60 * 1000; // an unchanged snapshot is still re-sent after 5 min
 export const BACKOFF_MS = 60 * 1000; // first wait after a 429 (doubles, max 10 min)
 export const MAX_BACKOFF_MS = 10 * 60 * 1000;
+// The server allows 6 snapshots per minute per device: stay one below it. A forced upload over the
+// limit waits until the oldest one leaves the 60 s window.
+export const RATE_WINDOW_MS = 60 * 1000;
+export const RATE_MAX = 5;
 
 // deps:
 //   enabled()                     -> boolean (PERPS_ALERTS_ENABLED: off on testnet)
@@ -30,6 +34,7 @@ export const createAlertsSyncer = (deps) => {
   let inflight = null;
   let pendingForce = null; // { reason, user, agent } waiting for the current upload / backoff
   let retryArmed = false;
+  let sentTimes = []; // successful uploads in the last RATE_WINDOW_MS
 
   const safeLog = (e) => {
     try {
@@ -63,6 +68,14 @@ export const createAlertsSyncer = (deps) => {
       return { sent: false, skipped: "backoff" };
     }
     if (!force && t0 - lastSentAt < THROTTLE_MS) return { sent: false, skipped: "throttle" };
+    sentTimes = sentTimes.filter((x) => t0 - x < RATE_WINDOW_MS);
+    if (sentTimes.length >= RATE_MAX) {
+      if (force) {
+        pendingForce = { reason, user, agent: agent || null };
+        armRetry(sentTimes[0] + RATE_WINDOW_MS - t0);
+      }
+      return { sent: false, skipped: "rate" };
+    }
 
     const a = agent || (await deps.getAgent(user));
     if (!a) return { sent: false, skipped: "no-perps" };
@@ -93,11 +106,13 @@ export const createAlertsSyncer = (deps) => {
       wallet: user,
       platform: deps.platform,
       snapshotAt: t1,
+      reason: contractReason(reason),
       account: snap.account,
     });
     const status = res && res.status;
     if (status >= 200 && status < 300) {
       lastSentAt = deps.now();
+      sentTimes.push(lastSentAt);
       lastSig = sig;
       backoffMs = BACKOFF_MS;
       await deps.saveWallet(user);
@@ -107,7 +122,12 @@ export const createAlertsSyncer = (deps) => {
           msg: `noMaint=${snap.info.missingMaint.join(",")} noPrice=${snap.info.skippedAssets.join(",")} dropped=${snap.info.droppedPositions}`,
         });
       }
-      return { sent: true, reason, positions: snap.account.positions.length, token6: String(token).slice(-6) };
+      return {
+        sent: true,
+        reason: contractReason(reason),
+        positions: snap.account.positions.length,
+        token6: String(token).slice(-6),
+      };
     }
     if (status === 429) {
       backoffUntil = deps.now() + backoffMs;
@@ -184,3 +204,40 @@ export const createAlertsSyncer = (deps) => {
 
   return { sync, remove, onWalletRemoved };
 };
+
+// Bursts of forced uploads (e.g. order fill + position read-back + pull-to-refresh) collapse into
+// one upload `ms` after the last request. The most specific reason of the burst is kept, and the
+// newest caller data (`raw`) is used. Every caller gets the same result.
+const REASON_RANK = ["close", "order", "margin", "deposit", "withdraw", "leverage", "push", "foreground", "background"];
+const rankOf = (r) => {
+  const i = REASON_RANK.indexOf(r);
+  return i < 0 ? REASON_RANK.length : i;
+};
+export const createForceDebouncer = (send, { ms = 1500, schedule = setTimeout, cancel = clearTimeout } = {}) => {
+  let timer = null;
+  let next = null; // merged options
+  let waiters = [];
+  const flush = () => {
+    timer = null;
+    const opts = next;
+    const ws = waiters;
+    next = null;
+    waiters = [];
+    Promise.resolve()
+      .then(() => send(opts))
+      .catch(() => ({ sent: false, skipped: "error" }))
+      .then((r) => ws.forEach((w) => w(r)));
+  };
+  return (opts) =>
+    new Promise((resolve) => {
+      if (!next || next.user !== opts.user) next = { ...opts };
+      else {
+        const reason = rankOf(opts.reason) < rankOf(next.reason) ? opts.reason : next.reason;
+        next = { ...next, ...opts, reason, raw: opts.raw || next.raw, agent: opts.agent || next.agent };
+      }
+      waiters.push(resolve);
+      if (timer) cancel(timer);
+      timer = schedule(flush, ms);
+    });
+};
+
