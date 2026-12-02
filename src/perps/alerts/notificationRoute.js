@@ -9,7 +9,7 @@
 export const PERPS_ALERT_TYPE = "perps_liquidation";
 
 const PENDING_TTL_MS = 10 * 60 * 1000;
-const ACTION_TTL_MS = 2 * 60 * 1000;
+const ACTION_TTL_MS = 5 * 60 * 1000; // includes time spent on the PIN screen
 
 export const isPerpsAlert = (data) => !!data && data.type === PERPS_ALERT_TYPE;
 

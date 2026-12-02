@@ -308,3 +308,30 @@ describe("row liquidation price", () => {
     expect(displayLiqPrice(null, snap)).toBeNull();
   });
 });
+
+describe("alert taps wait for the PIN lock", () => {
+  const { setAppLocked, isAppLocked, onAppLockChange } = require("../../utils/appLock");
+  afterEach(() => setAppLocked(false));
+  it("tracks the lock and notifies only on change", () => {
+    const seen = [];
+    const off = onAppLockChange((v) => seen.push(v));
+    setAppLocked(true);
+    setAppLocked(true);
+    expect(isAppLocked()).toBe(true);
+    setAppLocked(false);
+    off();
+    setAppLocked(true);
+    expect(seen).toEqual([true, false]);
+  });
+  it("keeps a tapped action alive while the user types the PIN (up to 5 min)", () => {
+    const now = Date.now();
+    const spy = jest.spyOn(Date, "now").mockReturnValue(now);
+    requestPerpsScreenAction({ action: "addMargin", symbol: "ETHUSDT" });
+    spy.mockReturnValue(now + 3 * 60 * 1000);
+    expect(getPerpsScreenAction()).not.toBeNull();
+    spy.mockReturnValue(now + 6 * 60 * 1000);
+    expect(getPerpsScreenAction()).toBeNull();
+    spy.mockRestore();
+    consumePerpsScreenAction();
+  });
+});

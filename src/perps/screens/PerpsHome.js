@@ -35,6 +35,7 @@ import { DepositSheet, WithdrawSheet } from "../components/FundsSheets";
 import PerpsHistory from "../components/PerpsHistory";
 import { removePerpsAlertsDevice, snapshotAccountFrom } from "../alerts/alertsClient";
 import { displayLiqPrice } from "../utils/liqMath";
+import { useAppLocked } from "../../utils/appLock";
 import { usePerpsAccount } from "../hooks/usePerpsAccount";
 import { useDepositTracker, onPerpsBalance, clearDeposit, watchCredit, mayBeCredited } from "../storage/depositTracker";
 import { useWithdrawTracker, watchWithdraw, clearWithdraw } from "../storage/withdrawTracker";
@@ -336,11 +337,13 @@ const PerpsHome = () => {
   // ---- Tapped liquidation alert (usePerpsAlertsBridge) ----
   // Waits for a poll newer than the tap, then: level 1/2 -> Add margin sheet on that position;
   // level 3 / liquidated -> History (positions stay underneath).
+  // Never opened over the PIN lock: waits until the app is unlocked.
+  const appLocked = useAppLocked();
   const [alertAction, setAlertAction] = useState(() => getPerpsScreenAction());
   useEffect(() => onPerpsScreenAction(() => setAlertAction(getPerpsScreenAction())), []);
   const alertRefreshFor = useRef(null);
   useEffect(() => {
-    if (!alertAction || !isFocused || !tradingEnabled) return;
+    if (!alertAction || !isFocused || !tradingEnabled || appLocked) return;
     if (!getPerpsScreenAction()) {
       consumePerpsScreenAction(alertAction); // expired
       return;
@@ -360,7 +363,7 @@ const PerpsHome = () => {
     const target = findAlertPosition(alertAction, positions);
     if (target) whenModalsClear(() => setMarginKey(positionKey(target)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [alertAction, isFocused, tradingEnabled, accountState.updatedAt]);
+  }, [alertAction, isFocused, tradingEnabled, appLocked, accountState.updatedAt]);
 
   // Tab badge: number of open positions (shared account poller; no extra requests).
   const positionCount = tradingEnabled ? positions.length : 0;
