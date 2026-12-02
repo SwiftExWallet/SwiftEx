@@ -39,7 +39,7 @@ const toBig = (v, what) => {
  * Call only when message.receiver is neither the wallet nor zero.
  */
 export const assertFusionFeeOrder = (message, extension, { wallet, chainId, minTakingAmount, unwrapNative = false }) => {
-
+  // TEMP: log the settlement address per chain so it can be confirmed and added to FUSION_SETTLEMENT.
   console.log('[FUSION_SETTLEMENT_CHECK]', JSON.stringify({
     chainId: Number(chainId),
     receiver: lc(message.receiver),

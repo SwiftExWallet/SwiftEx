@@ -31,26 +31,6 @@ export const isFusionOrderAccepted = async (chain, orderHash, attempts = 3) => {
     return false;
 };
 
-const ACCEPTED_ORDER_STATUSES = ['filled', 'executed', 'completed', 'partially_filled', 'pending'];
-
-export const isFusionOrderAccepted = async (chain, orderHash, attempts = 3) => {
-    if (!orderHash) return false;
-    for (let i = 0; i < attempts; i++) {
-        try {
-            const { res, err } = await proxyRequest(
-                `/v1/swap/1inch/orderStatus?chain=${encodeURIComponent(chain)}&orderHash=${encodeURIComponent(orderHash)}&swapProvider=ONEINCH_FUSION`,
-                PGET
-            );
-            const status = String(res?.status ?? res?.data?.status ?? res?.order?.status ?? '').toLowerCase();
-            if (!err?.status && ACCEPTED_ORDER_STATUSES.includes(status)) return true;
-        } catch (e) {
-            console.info('[isFusionOrderAccepted] status check failed:', e?.message);
-        }
-        if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2000));
-    }
-    return false;
-};
-
 export const GetFusionSwapQuote = async (fromBlockchain, fromTokenAddress, toBlockchain, toTokenAddress, amount, walletAddress, fromSymbol, toSymbol) => {
     try {
         const response = await proxyRequest('/v1/swap/1inch/fusion-plus/getSwapQuote', PPOST, {
@@ -304,6 +284,9 @@ const PripareFusionPlusNativeSwap = async (fromBlockchain,toBlockchain,fromToken
     }
 };
 
+// The order extension as 1inch has it (order status, proxied by the backend). The order
+// was submitted to 1inch while building, but status can lag briefly, so retry.
+// Callers must verify it with assertNativeOrderTx; this only fetches.
 const fetchFusionOrderExtension = async (chain, orderHash, attempts = 5) => {
     for (let i = 0; i < attempts; i++) {
         try {
@@ -318,9 +301,10 @@ const fetchFusionOrderExtension = async (chain, orderHash, attempts = 5) => {
         }
         if (i < attempts - 1) await new Promise((r) => setTimeout(r, 2000));
     }
-    return undefined;
+    return undefined; // assertNativeOrderTx then blocks: "order is missing its extension"
 };
 
+// minTakingAmount: the minimum shown to the user; required for same-chain swaps.
 export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, amount, minTakingAmount) {
     try {
         const fusionPlusNative = await PripareFusionPlusNativeSwap(fromToken.chain, toToken.chain, fromToken.address, toToken.address, state?.wallet?.address,ethers.utils.parseUnits(amount, fromToken?.decimals));
@@ -340,7 +324,10 @@ export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, am
         const orderHash = fusionPlusNative.response.orderHash;
         const srcChain = fromToken.chain === "BNB" ? "BSC" : fromToken.chain;
         const crossChain = fromToken.chain !== toToken.chain;
-
+        // 0. The backend builds native orders from a fresh quote, so the order can pay less
+        //    than the minimum the user was shown. Product decision (2026-11-20): accept the
+        //    order's own amount, with no limit on the drop. Wallet, token, receiver and
+        //    extension checks below still apply.
         let acceptedMinimum = minTakingAmount;
         if (!crossChain && minTakingAmount != null) {
             const draft = readNativeOrder(fusionPlusNative.response.transaction);
@@ -357,12 +344,17 @@ export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, am
             minTakingAmount: acceptedMinimum,
         };
 
+        // 1. Check everything that doesn't need the fee extension. Only deposit to a known
+        //    order contract, only the amount the user entered, only for an order that pays
+        //    the user's wallet.
         const checked = assertNativeOrderTx(fusionPlusNative.response.transaction, {
             ...guardOpts,
             extension: fusionPlusNative.response.extension,
             allowMissingExtension: true,
         });
 
+        // 2. Record the order. The backend looks it up by hash for status and for
+        //    submitFusionPlusNativeOrder, so it must exist before either is called.
         const q = fusionPlusNative.response.quote || {};
         const outRaw = crossChain ? q.dstTokenAmount : q.toTokenAmount;
         const stored = await ShortTermStorage.syncTx({
@@ -385,6 +377,8 @@ export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, am
             throw new Error("Could not record the swap. Nothing was sent; please try again.");
         }
 
+        // 3. Fee order: fetch its extension from 1inch (via orderStatus) and verify it.
+        //    The extension is bound to the order by its salt, so a substituted one fails.
         if (checked?.needsExtension) {
             const extension = await fetchFusionOrderExtension(srcChain, orderHash);
             assertNativeOrderTx(fusionPlusNative.response.transaction, { ...guardOpts, extension });
@@ -412,6 +406,7 @@ export async function PerformeFusionPlusNativeSwap(state, fromToken, toToken, am
             srcChain
         });
         if (submitResult.err) {
+            // The deposit is already on-chain at this point.
             const safeNativeSubmitError = getSafeErrorMessage(
                 submitResult.err.message,
                 "Your deposit was sent, but the swap could not be confirmed. Check Transactions before retrying."

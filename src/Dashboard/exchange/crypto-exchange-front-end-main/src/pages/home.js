@@ -92,14 +92,24 @@ export const HomeView = () => {
     { name: "Import Wallet", icon: "download", provider: "feather", color: "#3B82F6" },
   ];
 
+  const fmtPnlUsd = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "$0.00";
+    return `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
   const PnlOverViewConfig = [
-    { label: `USDC Spent`, val: `$${pnl?.usdcSpent || "0"}`, icon: 'cloud-upload-outline', color: '#6366f1' },
-    { label: `USDC Received`, val: `$${pnl?.usdcReceived || "0"}`, icon: 'cloud-download-outline', color: '#8b5cf6' },
-    { label: `Total Trades`, val: `${pnl?.tradeCount || "0"}`, icon: 'swap-horizontal-outline', color: '#ec4899' },
-    { label: `Total Positions`, val: `${pnl?.positionCount || "0"}`, icon: 'folder-open-outline', color: '#f59e0b' },
-    { label: `Net USDC Flow`, val: `${pnl?.netUSDCFlow || "0"}`, icon: 'git-compare-outline', color: '#06b6d4' },
-    { label: `Total Realized`, val: `${pnl?.totalRealized || "0"}`, icon: 'cash-outline', color: '#10b981' },
-    { label: `Total Unrealized`, val: `${pnl?.totalUnrealized || "0"}`, icon: 'trending-up-outline', color: '#3b82f6' },
+    { label: `USDC Spent`, val: fmtPnlUsd(pnl?.usdcSpent), icon: 'cloud-upload-outline', color: '#6366f1' },
+    { label: `USDC Received`, val: fmtPnlUsd(pnl?.usdcReceived), icon: 'cloud-download-outline', color: '#8b5cf6' },
+    { label: `Total Trades`, val: `${pnl?.tradeCount ?? pnl?.rawCount ?? pnl?.trades?.length ?? 0}`, icon: 'swap-horizontal-outline', color: '#ec4899' },
+    { label: `Total Positions`, val: `${pnl?.positionCount ?? pnl?.positions?.length ?? 0}`, icon: 'folder-open-outline', color: '#f59e0b' },
+    { label: `Net USDC Flow`, val: fmtPnlUsd(pnl?.netUSDCFlow), icon: 'git-compare-outline', color: '#06b6d4' },
+    { label: `Total Realized`, val: fmtPnlUsd(pnl?.totalRealized), icon: 'cash-outline', color: '#10b981' },
+    { label: `Total Unrealized`, val: fmtPnlUsd(pnl?.totalUnrealized), icon: 'trending-up-outline', color: '#3b82f6' },
+    ...(pnl?.defiPositions?.length ? [
+      { label: `DeFi Deposited`, val: fmtPnlUsd(pnl?.defiUsdcDeposited), icon: 'layers-outline', color: '#14b8a6' },
+      { label: `DeFi Withdrawn`, val: fmtPnlUsd(pnl?.defiUsdcWithdrawn), icon: 'exit-outline', color: '#0ea5e9' },
+      { label: `DeFi Value`, val: fmtPnlUsd(pnl.defiPositions.reduce((s, p) => s + (Number(p?.currentValue) || 0), 0)), icon: 'wallet-outline', color: '#22c55e' },
+    ] : []),
   ]
 
   const getData = useCallback(() => {

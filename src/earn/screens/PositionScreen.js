@@ -106,7 +106,7 @@ export default function PositionScreen({navigation, route}) {
           <Text style={styles.bLabel}>Earnings</Text>
           <View style={styles.right}>
             <Text style={[styles.bValue, {color: colors.success}]}>
-              {signed(position.earnings, dec)} {vault.symbol}
+              {signed(position.earnings, 6)} {vault.symbol}
             </Text>
             <Text style={styles.sub}>{pct(gainPct)} · est.</Text>
           </View>

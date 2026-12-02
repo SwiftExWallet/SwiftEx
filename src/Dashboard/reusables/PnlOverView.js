@@ -157,9 +157,6 @@ const Sparkline = React.memo(
         const holdingsArr = rawPoints
             ? rawPoints.map((p) => Number(p.holdingsValue) || 0)
             : null;
-        const realizedArr = rawPoints
-            ? rawPoints.map((p) => Number(p.realizedPnl) || 0)
-            : null;
 
         const toX = (i, len) => leftPad + (i / (len - 1)) * chartW;
         const toY = (v, scMax, scMin) =>
@@ -200,26 +197,20 @@ const Sparkline = React.memo(
             );
         }
 
-        let realizedPath = null;
-        if (realizedArr && realizedArr.length >= 2) {
-            const { sMax: rMax, sMin: rMin } = buildScale(realizedArr);
-            realizedPath = buildPath(
-                realizedArr.map((v, i) => ({
-                    x: toX(i, realizedArr.length),
-                    y: toY(v, rMax, rMin),
-                })),
-            );
-        }
 
-        const yLabels = [hMax, (hMax + hMin) / 2, hMin].map((v) => ({
-            y: toY(v, hMax, hMin),
-            label:
-                v >= 1
-                    ? `$${v.toFixed(2)}`
-                    : v >= 0.01
-                        ? `$${v.toFixed(3)}`
-                        : `$${v.toFixed(4)}`,
-        }));
+        const yLabels = [hMax, (hMax + hMin) / 2, hMin].map((v) => {
+            const a = Math.abs(v);
+            const sign = v < 0 ? "-" : "";
+            return {
+                y: toY(v, hMax, hMin),
+                label:
+                    a >= 1
+                        ? `${sign}$${a.toFixed(2)}`
+                        : a >= 0.01
+                            ? `${sign}$${a.toFixed(3)}`
+                            : `${sign}$${a.toFixed(4)}`,
+            };
+        });
 
         const tickIndexes =
             dates.length >= 3
@@ -239,11 +230,11 @@ const Sparkline = React.memo(
         const activePt = activeIdx !== null ? primaryPts[activeIdx] : null;
         const activeDate = activeIdx !== null ? dates[activeIdx] : null;
         const activeTotal = activeIdx !== null ? data[activeIdx] : null;
-        const activeReal =
-            activeIdx !== null && realizedArr ? realizedArr[activeIdx] : null;
+        const activeHold =
+            activeIdx !== null && holdingsArr ? holdingsArr[activeIdx] : null;
 
         const tooltipW = 124;
-        const tooltipH = activeReal !== null ? 58 : 36;
+        const tooltipH = activeHold !== null ? 58 : 36;
         const tooltipX = activePt
             ? Math.min(
                 Math.max(activePt.x - tooltipW / 2, leftPad),
@@ -280,7 +271,6 @@ const Sparkline = React.memo(
             }),
         ).current;
 
-        const purpleColor = theme?.purple || "#7F77DD";
         const mintColor = theme?.mint || "#4ECDC4";
 
         return (
@@ -339,18 +329,6 @@ const Sparkline = React.memo(
                             strokeLinecap="round"
                             strokeLinejoin="round"
                             strokeDasharray="5 4"
-                            opacity={0.55}
-                        />
-                    )}
-                    {realizedPath && (
-                        <Path
-                            d={realizedPath}
-                            fill="none"
-                            stroke={purpleColor}
-                            strokeWidth={1.3}
-                            strokeLinecap="round"
-                            strokeLinejoin="round"
-                            strokeDasharray="2 4"
                             opacity={0.55}
                         />
                     )}
@@ -434,16 +412,16 @@ const Sparkline = React.memo(
                                 fill={color}
                                 fontSize="10"
                                 fontWeight="900"
-                            >{`Total: $${(activeTotal || 0).toFixed(3)}`}</SvgText>
-                            {activeReal !== null && (
+                            >{`P&L: ${(activeTotal || 0) >= 0 ? "+" : "-"}$${Math.abs(activeTotal || 0).toFixed(3)}`}</SvgText>
+                            {activeHold !== null && (
                                 <SvgText
                                     x={tooltipX + 9}
                                     y={tooltipY + 43}
-                                    fill={purpleColor}
+                                    fill={mintColor}
                                     fontSize="9"
                                     fontWeight="700"
                                 >
-                                    {`PnL: ${activeReal >= 0 ? "+" : ""}$${activeReal.toFixed(3)}`}
+                                    {`Holdings: $${activeHold.toFixed(2)}`}
                                 </SvgText>
                             )}
                             {holdingsArr && (
@@ -949,7 +927,7 @@ const MetricsDetailView = ({
                                 value={
                                     data.netUSDCFlow != null ? fmtUSD(data.netUSDCFlow, 2) : "—"
                                 }
-                                color={theme.rose}
+                                color={Number(data.netUSDCFlow) >= 0 ? theme.mint : theme.rose}
                                 styles={styles}
                             />
                         </View>
@@ -967,7 +945,7 @@ const MetricsDetailView = ({
                                 data={
                                     isLiveChart
                                         ? chartPts.map(
-                                            (p) => Number(p.holdingsValue) + Number(p.realizedPnl),
+                                            (p) => Number(p.realizedPnl) || 0,
                                         )
                                         : [
                                             -0.02, 0.04, 0.13, 0.18, 0.3, 0.2, 0.16, 0.15, 0.13,
@@ -1251,7 +1229,10 @@ const PnlOverView = ({
     const isPanelOpen = bottomSheet === "share" || bottomSheet === "export";
 
     const hasData =
-        pnlInfo !== null && (pnlInfo.rawCount > 0 || pnlInfo.collapsedCount > 0);
+        pnlInfo !== null &&
+        (pnlInfo.rawCount > 0 ||
+            pnlInfo.collapsedCount > 0 ||
+            (Array.isArray(pnlInfo.defiPositions) && pnlInfo.defiPositions.length > 0));
 
     useEffect(() => {
         const { from, to } = getRawRange(selectedTimeline);
@@ -1310,7 +1291,13 @@ const PnlOverView = ({
     const totalPnL = hasData ? Number(data.totalPnL || 0) : null;
     const totalUnrealized = hasData ? Number(data.totalUnrealized || 0) : null;
     const totalRealized = hasData ? Number(data.totalRealized || 0) : null;
-    const winRate = hasData ? Number(data.winRate || 0) : null;
+    const winRate =
+        hasData && data.winRate != null && Number.isFinite(Number(data.winRate))
+            ? Number(data.winRate)
+            : null;
+    const defiPositions = Array.isArray(data.defiPositions)
+        ? data.defiPositions
+        : [];
     const pnlColor = (totalPnL ?? 0) >= 0 ? theme.mint : theme.rose;
     const positions = Array.isArray(data.positions) ? data.positions : [];
     const disposals = Array.isArray(data.disposals)
@@ -1322,20 +1309,31 @@ const PnlOverView = ({
     const totalTrades = hasData
         ? Number(data.rawCount || data.collapsedCount || 0)
         : null;
+    const closedTrades = disposals.length
+        ? disposals.filter((d) => !d.costBasisUnknown)
+        : null;
     const winningTrades =
         hasData && Number.isFinite(Number(data.winningTrades))
             ? Number(data.winningTrades)
-            : hasData
-                ? Math.round(
-                    (totalTrades * Math.max(0, Math.min(100, winRate || 0))) / 100,
-                )
-                : null;
+            : !hasData
+                ? null
+                : closedTrades
+                    ? closedTrades.filter((d) => Number(d.pnl) > 0).length
+                    : winRate != null
+                        ? Math.round(
+                            (totalTrades * Math.max(0, Math.min(100, winRate))) / 100,
+                        )
+                        : null;
     const losingTrades =
         hasData && Number.isFinite(Number(data.losingTrades))
             ? Number(data.losingTrades)
-            : hasData
-                ? Math.max(0, (totalTrades || 0) - (winningTrades || 0))
-                : null;
+            : !hasData
+                ? null
+                : closedTrades
+                    ? closedTrades.filter((d) => Number(d.pnl) < 0).length
+                    : winningTrades != null
+                        ? Math.max(0, (totalTrades || 0) - winningTrades)
+                        : null;
     const breakevenTrades = hasData ? Number(data.breakevenTrades || 0) : null;
 
     const { chartData, chartDates, chartRawPoints, isLiveChart } = useMemo(() => {
@@ -1347,7 +1345,7 @@ const PnlOverView = ({
             );
             return {
                 chartData: sampled.map(
-                    (p) => Number(p.holdingsValue) + Number(p.realizedPnl),
+                    (p) => Number(p.realizedPnl) || 0,
                 ),
                 chartDates: sampled.map((p) => p.date),
                 chartRawPoints: sampled,
@@ -1626,7 +1624,7 @@ const PnlOverView = ({
                         title="Trade Performance"
                         summary={
                             hasData
-                                ? `${Math.round(winRate || 0)}% win rate · ${totalTrades} trades`
+                                ? `${winRate != null ? `${Math.round(winRate)}% win rate` : "Win rate —"} · ${totalTrades} trades`
                                 : PNL_EMPTY_DISPLAY.trade.summary
                         }
                         icon="pie-chart-outline"
@@ -2020,6 +2018,134 @@ const PnlOverView = ({
                                 />
                             </TouchableOpacity>
                         </View>
+                    )}
+
+                    {hasData && defiPositions.length > 0 && (
+                        <>
+                            <AnalyticsRow
+                                title="DeFi Positions"
+                                summary={`${defiPositions.length} vault${defiPositions.length > 1 ? "s" : ""} · $${fmtNum(
+                                    defiPositions.reduce((s, p) => s + (Number(p.currentValue) || 0), 0),
+                                    2,
+                                )} · ${fmtUSD(
+                                    defiPositions.reduce((s, p) => s + (Number(p.pnl) || 0), 0),
+                                    2,
+                                )}`}
+                                icon="layers-outline"
+                                iconColor={theme.mint}
+                                expanded={expandedSection === "defi"}
+                                onPress={() => toggleSection("defi")}
+                                styles={styles}
+                                theme={theme}
+                            />
+                            {expandedSection === "defi" && (
+                                <View style={styles.expandedCard}>
+                                    {(data.defiUsdcDeposited != null ||
+                                        data.defiUsdcWithdrawn != null) && (
+                                        <View style={styles.metricCardsRow}>
+                                            <MetricCard
+                                                theme={theme}
+                                                label="DEPOSITED"
+                                                value={`$${fmtNum(data.defiUsdcDeposited, 2)}`}
+                                                styles={styles}
+                                            />
+                                            <MetricCard
+                                                theme={theme}
+                                                label="WITHDRAWN"
+                                                value={`$${fmtNum(data.defiUsdcWithdrawn, 2)}`}
+                                                styles={styles}
+                                            />
+                                            <MetricCard
+                                                theme={theme}
+                                                label="NET FLOW"
+                                                value={fmtUSD(data.netDefiFlow, 2)}
+                                                color={
+                                                    Number(data.netDefiFlow) >= 0 ? theme.mint : theme.rose
+                                                }
+                                                styles={styles}
+                                            />
+                                        </View>
+                                    )}
+                                    {defiPositions.map((p, i) => {
+                                        const pnl = Number(p.pnl) || 0;
+                                        const unreal = Number(p.unrealized) || 0;
+                                        const real = Number(p.realized) || 0;
+                                        return (
+                                            <View
+                                                key={`${p.issuer || p.asset}-${i}`}
+                                                style={styles.positionCard}
+                                            >
+                                                <View style={styles.positionRow}>
+                                                    <View style={{ flex: 1 }}>
+                                                        <Text style={styles.positionAsset} numberOfLines={1}>
+                                                            {p.label || p.asset}
+                                                        </Text>
+                                                        <Text style={styles.positionMeta} numberOfLines={1}>
+                                                            {p.asset}
+                                                            {p.issuer
+                                                                ? ` · ${p.issuer.slice(0, 4)}…${p.issuer.slice(-4)}`
+                                                                : ""}
+                                                        </Text>
+                                                    </View>
+                                                    <View style={{ alignItems: "flex-end" }}>
+                                                        <Text style={styles.positionValue}>
+                                                            ${fmtNum(p.currentValue, 2)}
+                                                        </Text>
+                                                        <Text
+                                                            style={[
+                                                                styles.positionMeta,
+                                                                { color: pnl >= 0 ? theme.mint : theme.rose },
+                                                            ]}
+                                                        >
+                                                            {fmtUSD(pnl, 2)}
+                                                        </Text>
+                                                    </View>
+                                                </View>
+                                                <View style={{ marginTop: 8 }}>
+                                                    <DetailLine
+                                                        label="Shares"
+                                                        value={fmtNum(p.shares, 4)}
+                                                        styles={styles}
+                                                    />
+                                                    <DetailLine
+                                                        label="Share Price"
+                                                        value={`$${fmtNum(p.currentPrice, 6)}`}
+                                                        styles={styles}
+                                                    />
+                                                    <DetailLine
+                                                        label="Cost Basis"
+                                                        value={`$${fmtNum(p.costBasis, 2)}`}
+                                                        styles={styles}
+                                                    />
+                                                    <DetailLine
+                                                        label="Deposited"
+                                                        value={`$${fmtNum(p.deposited, 2)}`}
+                                                        styles={styles}
+                                                    />
+                                                    <DetailLine
+                                                        label="Withdrawn"
+                                                        value={`$${fmtNum(p.withdrawn, 2)}`}
+                                                        styles={styles}
+                                                    />
+                                                    <DetailLine
+                                                        label="Realized"
+                                                        value={fmtUSD(real, 4)}
+                                                        color={real >= 0 ? theme.mint : theme.rose}
+                                                        styles={styles}
+                                                    />
+                                                    <DetailLine
+                                                        label="Unrealized"
+                                                        value={fmtUSD(unreal, 4)}
+                                                        color={unreal >= 0 ? theme.mint : theme.rose}
+                                                        styles={styles}
+                                                    />
+                                                </View>
+                                            </View>
+                                        );
+                                    })}
+                                </View>
+                            )}
+                        </>
                     )}
 
                     <View style={styles.periodRow}>

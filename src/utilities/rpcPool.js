@@ -1,5 +1,10 @@
 import { ethers } from 'ethers';
 
+// Round-robin over a chain's primary RPC plus its backupRPCUrls (CHAINS[x].backupRPCUrls).
+// Each call starts on the next endpoint in turn and falls through to the others on error,
+// so one endpoint that refuses a method (e.g. 403 on eth_getTransactionReceipt) or is down
+// doesn't fail the whole operation.
+
 const cursors = {};
 const providerCache = {};
 
@@ -23,6 +28,10 @@ export const createRpcPool = (chain, chainId) => {
     return providerCache[k];
   };
 
+  /**
+   * Run fn(provider) on the next endpoint in turn; on error try the rest.
+   * isFinal(err) => true stops early for errors no other endpoint would fix.
+   */
   const call = async (fn, { isFinal } = {}) => {
     const start = (cursors[key] = ((cursors[key] ?? -1) + 1) % urls.length);
     let lastError;

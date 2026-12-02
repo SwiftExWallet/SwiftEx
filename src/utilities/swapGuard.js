@@ -28,28 +28,18 @@ const UNISWAP_ROUTERS = {
   43114: ['0xbb00ff08d01d300023c629e8fffffcb65a5a578ce', '0x4dae2f939acf50408e13d58534ff8c2776d45265'],
 };
 
+// 1inch native-order contract: takes the native coin, wraps it and creates a Limit Order
+// Protocol order (on-chain the order's maker is a per-order contract it deploys).
+// Same address on all these chains; bytecode embeds ONEINCH_LOP. Checked against real
+// deposits on Ethereum on 2026-11-19 (__tests__/fixtures/nativeOrderDeposits.json).
 const ONEINCH_NATIVE_ORDER = '0xe12e0f117d23a5ccc57f8935cd8c4e80cd91ff01';
 export const NATIVE_ORDER_CONTRACTS = Object.fromEntries(
   [1, 10, 56, 137, 8453, 42161, 43114].map((id) => [id, [ONEINCH_NATIVE_ORDER]])
 );
-
+// Deposit call: selector + one ABI-encoded Order struct (8 words), nothing else.
 const NATIVE_ORDER_SELECTOR = '0x8c72b608';
 const ORDER_TUPLE = 'tuple(uint256 salt,address maker,address receiver,address makerAsset,'
   + 'address takerAsset,uint256 makingAmount,uint256 takingAmount,uint256 makerTraits)';
-
-// Wrapped native token that 1inch Fusion orders buy when the user asks for the native coin
-// (from @1inch/fusion-sdk CHAIN_TO_WRAPPER).
-export const WRAPPED_NATIVE = {
-  1: '0xc02aaa39b223fe8d0a0e5c4f27ead9083c756cc2',
-  10: '0x4200000000000000000000000000000000000006',
-  56: '0xbb4cdb9cbd36b01bd1cbaebf2de08d9173bc095c',
-  137: '0x0d500b1d8e8ef31e21c99d1db9a6444d3adf1270',
-  8453: '0x4200000000000000000000000000000000000006',
-  42161: '0x82af49447d8a07e3bd95bd0d56f35241523fbab1',
-  43114: '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7',
-};
-const UNWRAP_WETH_FLAG = 1n << 247n;
-const isNativePlaceholder = (a) => [ZERO, '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'].includes(lc(a));
 
 // Wrapped native token that 1inch Fusion orders buy when the user asks for the native coin
 // (from @1inch/fusion-sdk CHAIN_TO_WRAPPER).
@@ -170,6 +160,10 @@ export const assertFusionOrder = (typedData, {
   }
 };
 
+/**
+ * Decode the order inside a native-order deposit (format only, no policy checks).
+ * Used to show the user the order's real amounts; assertNativeOrderTx does the checks.
+ */
 export const readNativeOrder = (tx) => {
   const data = String(tx?.data ?? '').toLowerCase();
   if (data.slice(0, 10) !== NATIVE_ORDER_SELECTOR || data.length !== 10 + 256 * 2) fail('malformed deposit');
@@ -178,6 +172,16 @@ export const readNativeOrder = (tx) => {
   return { takingAmount: o.takingAmount.toString(), makingAmount: o.makingAmount.toString(), takerAsset: lc(o.takerAsset) };
 };
 
+/**
+ * Validate the deposit tx for a native-coin 1inch order, including the order it creates.
+ * Same-chain: also checks the token bought, the minimum and who gets paid.
+ * minTakingAmount: the minimum shown to the user (same-chain only).
+ * extension: the order extension; required when 1inch takes a fee (receiver = its
+ *   settlement contract).
+ * allowMissingExtension: run every other check and return { ...order, needsExtension: true }
+ *   instead of failing when a fee order's extension isn't available yet. The caller must
+ *   fetch the extension and call again without this flag before depositing.
+ */
 export const assertNativeOrderTx = (tx, {
   chainId, amountWei, wallet, toToken, crossChain = false, minTakingAmount, extension,
   allowMissingExtension = false,
@@ -215,6 +219,8 @@ export const assertNativeOrderTx = (tx, {
   if (minTakingAmount == null) fail('missing quoted minimum');
   if (o.takingAmount.lt(ethers.BigNumber.from(minTakingAmount))) fail('order returns less than the quoted minimum');
 
+  // On-chain the order's maker is the per-order contract, so payment must name the
+  // wallet explicitly: either as receiver, or as the extension's custom receiver.
   if (m.receiver === lc(wallet)) return m;
   if (m.receiver === ZERO) fail('order pays someone else');
   if (allowMissingExtension && (typeof extension !== 'string' || extension.length <= 2)) {

@@ -154,6 +154,9 @@ export const fustionEvmTxManager = async (chainName, fromAddress, amount, toAddr
         throw lastError;
     }
 
+    // ethers v5 getFeeData() returns gasPrice: null when the RPC's eth_gasPrice call fails
+    // instead of throwing, so fall back to the EIP-1559 fields, and throw if nothing is
+    // available so withRpcFallback moves on to the next RPC.
     const resolveGasPrice = (feeData) => {
         if (feeData?.gasPrice) return feeData.gasPrice;
         if (feeData?.maxFeePerGas) return feeData.maxFeePerGas;

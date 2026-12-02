@@ -249,8 +249,13 @@ export async function fetchVaultMetrics(vault) {
   }
 
   const sharePrice = totalShares > 0n && totalAssets > 0n ? Number(totalAssets) / Number(totalShares) : 1;
-  const realizedApyPercent =
-    sharePrice > 1 && sharePrice <= 2 ? (sharePrice - 1) * 100 : vault.targetApyPercent;
+  let rateModel = null;
+  try {
+    rateModel = await fetchInterestRateModel(vault, feeBps);
+  } catch (e) {
+    console.warn('[Earn] rate model failed', vault.id, e && e.message);
+  }
+  const realizedApyPercent = rateModel ? rateModel.supplyAprPercent : 0;
   const utilizationPercent = totalAssets > 0n ? (Number(investedAmount) / Number(totalAssets)) * 100 : 0;
 
   return {
@@ -260,9 +265,100 @@ export async function fetchVaultMetrics(vault) {
     investedAmount,
     sharePrice,
     realizedApyPercent,
+    rateModel,
     utilizationPercent,
     feeBps,
     lastUpdated: Date.now(),
+  };
+}
+
+// Blend pool address per strategy never changes, so cache it once found.
+const poolByStrategy = new Map();
+
+// Strategy instance storage holds Config { pool, ... }. The strategy has no get_pool().
+// stellar-sdk v17 exposes XDR fields as properties; older versions use accessor functions.
+const field = (obj, name) => (obj == null ? undefined : typeof obj[name] === 'function' ? obj[name]() : obj[name]);
+
+function poolFromInstanceStorage(entry) {
+  let storage = [];
+  try {
+    const data = field(entry.val, 'contractData') || (entry.val.value && entry.val.value);
+    storage = field(field(field(data, 'val'), 'instance'), 'storage') || [];
+  } catch {
+    return '';
+  }
+  for (const item of storage) {
+    try {
+      const k = StellarSdk.scValToNative(field(item, 'key'));
+      if (k === 'Config' || (Array.isArray(k) && k[0] === 'Config')) {
+        const cfg = StellarSdk.scValToNative(field(item, 'val'));
+        if (cfg && cfg.pool) return String(cfg.pool);
+      }
+    } catch {
+    }
+  }
+  return '';
+}
+
+async function getBlendPool(vault) {
+  const cached = poolByStrategy.get(vault.strategyAddress);
+  if (cached) return cached;
+  const entry = await getRpc().getContractData(
+    vault.strategyAddress,
+    StellarSdk.xdr.ScVal.scvLedgerKeyContractInstance(),
+  );
+  const pool = poolFromInstanceStorage(entry);
+  if (pool) poolByStrategy.set(vault.strategyAddress, pool);
+  return pool;
+}
+
+// Live supply APY from the Blend reserve: 3-slope borrow APR × utilization × (1 − vault fee).
+export async function fetchInterestRateModel(vault, feeBps = 0) {
+  const src = vault.vaultManager || (vault.roles && vault.roles.vaultManager);
+  const pool = await getBlendPool(vault);
+  if (!pool) return null;
+
+  const reserve = await simulateRead(
+    pool,
+    'get_reserve',
+    [new StellarSdk.Address(vault.underlyingAsset.contractId).toScVal()],
+    src,
+  );
+  const cfg = reserve && reserve.config;
+  const data = reserve && reserve.data;
+  if (!cfg || !data) return null;
+
+  const scalar = Number(reserve.scalar || 1e7);
+  const targetUtil = Number(cfg.util || 0) / scalar;
+  const maxUtil = Number(cfg.max_util || 0) / scalar;
+  const rBase = (Number(cfg.r_base || 0) / scalar) * 100;
+  const rOne = (Number(cfg.r_one || 0) / scalar) * 100;
+  const rTwo = (Number(cfg.r_two || 0) / scalar) * 100;
+  const rThree = (Number(cfg.r_three || 0) / scalar) * 100;
+  const irMod = Number(data.ir_mod || scalar) / scalar;
+
+  const totalSupplied = Number(data.b_supply || 0) * Number(data.b_rate || 0);
+  const totalBorrowed = Number(data.d_supply || 0) * Number(data.d_rate || 0);
+  const util = totalSupplied > 0 ? Math.min(totalBorrowed / totalSupplied, 1) : 0;
+
+  let borrowApr = rBase;
+  if (util <= targetUtil && targetUtil > 0) {
+    borrowApr = rBase + (rOne * util) / targetUtil;
+  } else if (util <= maxUtil && maxUtil > targetUtil) {
+    borrowApr = rBase + rOne + (rTwo * (util - targetUtil)) / (maxUtil - targetUtil);
+  } else if (util > maxUtil && maxUtil < 1) {
+    borrowApr = rBase + rOne + rTwo + (rThree * (util - maxUtil)) / (1 - maxUtil);
+  }
+  borrowApr *= irMod;
+
+  const netFactor = Math.max(0, 1 - feeBps / 10000);
+  return {
+    borrowAprPercent: borrowApr,
+    baseAprPercent: rBase,
+    poolUtilizationPercent: util * 100,
+    targetUtilizationPercent: targetUtil * 100,
+    maxUtilizationPercent: maxUtil * 100,
+    supplyAprPercent: borrowApr * util * netFactor,
   };
 }
 
@@ -376,7 +472,8 @@ export async function buildDeposit(vault, address, amountStroops) {
         StellarSdk.xdr.ScVal.scvVec([StellarSdk.nativeToScVal(amountStroops, {type: 'i128'})]),
         StellarSdk.xdr.ScVal.scvVec([StellarSdk.nativeToScVal(minShares, {type: 'i128'})]),
         new StellarSdk.Address(address).toScVal(),
-        StellarSdk.xdr.ScVal.scvBool(false),
+        // invest = true: deposited funds go straight into the Blend strategy instead of sitting idle
+        StellarSdk.xdr.ScVal.scvBool(true),
       ),
     )
     .setTimeout(300)

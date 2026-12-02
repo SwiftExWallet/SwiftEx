@@ -16,7 +16,9 @@ AsyncStorage.getAllKeys()
 
 function toUiVault(cfg, m) {
   const price = cfg.underlyingAsset.oraclePriceUsd;
-  const apy = m && m.realizedApyPercent > 0 ? m.realizedApyPercent : cfg.targetApyPercent;
+  // Live Blend supply APY only, no hardcoded fallback (0 until the rate model loads).
+  const apy = m && m.realizedApyPercent > 0 ? m.realizedApyPercent : 0;
+  const vaultYield = m && m.totalAssets > m.totalShares ? m.totalAssets - m.totalShares : 0n;
   return {
     id: cfg.id,
     config: cfg,
@@ -29,7 +31,8 @@ function toUiVault(cfg, m) {
     protocol: cfg.underlyingProtocol,
     strategy: `${cfg.strategyName} · ${cfg.underlyingProtocol}`,
     apy,
-    targetApy: cfg.targetApyPercent,
+    apyLive: !!(m && m.rateModel),
+    vaultYield: toNumber(vaultYield),
     tvl: m ? toNumber(m.totalAssets) * price : 0,
     tvlUnits: m ? toNumber(m.totalAssets) : 0,
     idle: m ? toNumber(m.idleAmount) : 0,

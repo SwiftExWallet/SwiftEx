@@ -22,6 +22,7 @@ export async function ensureFusionAllowance(tokenAddress, walletAddress, amountB
       return { status: true, error: 'No approval required.' };
     }
 
+    // All RPC calls rotate over the chain's primary RPC + backupRPCUrls.
     const pool = createRpcPool(CHAINS[provider], chainId);
     const iface = new ethers.utils.Interface(erc20AllowanceAbi);
     const readAllowance = () => pool.call((p) =>
@@ -32,6 +33,8 @@ export async function ensureFusionAllowance(tokenAddress, walletAddress, amountB
       return { status: true, alreadyApproved: true };
     }
 
+    // Poll for 2 confirmations, rotating endpoints each poll. If no receipt can be read,
+    // fall back to the on-chain allowance: the approval counts only if it actually changed.
     const waitForApprove = async (hash, approveAmount) => {
       const deadline = Date.now() + 60_000;
       while (Date.now() < deadline) {
@@ -113,6 +116,7 @@ export async function ensureFusionAllowance(tokenAddress, walletAddress, amountB
         rawTransaction = rawTransaction.replace(/^0x/, '');
       }
 
+      // Same signed tx on every endpoint, so retrying elsewhere can't double-send.
       const localHash = ethers.utils.keccak256(rawTransaction);
       const hash = await pool.call(async (p) => {
         try {

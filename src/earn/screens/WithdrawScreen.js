@@ -48,7 +48,7 @@ export default function WithdrawScreen({navigation, route}) {
             {fmt(available, dec)} {vault.symbol}
           </Text>
           <Text style={styles.earned}>
-            {signed(position.earnings, dec)} {vault.symbol} earned
+            {signed(position.earnings, 6)} {vault.symbol} earned
           </Text>
         </View>
         <TokenIcon symbol={vault.symbol} name={vault.name} size={40} />

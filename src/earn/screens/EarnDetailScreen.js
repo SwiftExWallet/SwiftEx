@@ -50,9 +50,11 @@ export default function EarnDetailScreen({navigation, route}) {
       <Card style={styles.keyCard}>
         <View style={styles.keyRow}>
           <View style={styles.keyCol}>
-            <Text style={styles.label}>Net APY</Text>
-            <Text style={styles.apyBig}>{vault.apy.toFixed(2)}%</Text>
-            <Text style={styles.sub}>Target {vault.targetApy.toFixed(2)}%</Text>
+            <Text style={styles.label}>Live net supply APY</Text>
+            <Text style={styles.apyBig}>{vault.apyLive ? `${vault.apy.toFixed(2)}%` : '—'}</Text>
+            <Text style={styles.sub}>
+              Vault yield +{fmt(vault.vaultYield, 6)} {vault.symbol}
+            </Text>
           </View>
           <View style={styles.keyCol}>
             <Text style={styles.label}>Total value locked</Text>
