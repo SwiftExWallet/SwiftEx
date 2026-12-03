@@ -288,7 +288,7 @@ export async function findAsset(blockchain, symbol, tokenAddress) {
 
         const tokens = await getTokensCached();
 
-        const matches = tokens.filter((t) => {
+        const allMatches = tokens.filter((t) => {
             // For XLM, ignore contractAddress and match by blockchain + symbol
             if (symbol.toUpperCase() === "XLM") {
                 return (
@@ -303,6 +303,8 @@ export async function findAsset(blockchain, symbol, tokenAddress) {
                 t.contractAddress?.toUpperCase() === tokenAddress.toUpperCase()
             );
         });
+        const live = allMatches.filter((t) => !/DEPRECATED/i.test(t.symbol || ""));
+        const matches = allMatches.length > 1 && live.length > 0 ? live : allMatches;
 
         if (matches.length === 0) {
             throw new Error(
