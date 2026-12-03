@@ -34,6 +34,13 @@ import {
 import { buildXlsxZip } from "../../utilities/PnlGenrate";
 import PnlShareCard from "./PnlShareCard";
 import { getPnlEmptyDisplay } from "./pnlEmptyState";
+import { buildPnlModel, fmtMoney, fmtPct } from "./pnlModel";
+import {
+    HoldingsSection,
+    DebtSection,
+    WarningsLine,
+    WarningsDetailView,
+} from "./PnlSections";
 
 if (
     Platform.OS === "android" &&
@@ -54,12 +61,14 @@ const getTheme = (activeTheme) => ({
     warn: activeTheme.warn,
 });
 
-const fmtUSD = (value, decimals = 4) => {
-    const n = Number(value) || 0;
-    return `${n >= 0 ? "+$" : "-$"}${Math.abs(n).toFixed(decimals)}`;
-};
+// Signed money: 2 decimals (more only for tiny values); unknown → "—".
+const fmtUSD = (value) => fmtMoney(value, { sign: true });
 
-const fmtNum = (value, decimals = 4) => Number(value || 0).toFixed(decimals);
+// Whole numbers with thousands separators (no Intl dependency on Hermes).
+const fmtCount = (n) =>
+    n === null || n === undefined
+        ? "—"
+        : String(Math.round(Number(n))).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
 const shortDate = (value) => {
     if (!value) return "—";
@@ -128,6 +137,9 @@ const Sparkline = React.memo(
         dates = [],
         showDots = true,
         theme,
+        // "value": portfolio value (holdings + realized), realized drawn dashed.
+        // "realized": cumulative realized P&L (d671ff8), holdings drawn dashed.
+        mode = "value",
     }) => {
         const [activeIdx, setActiveIdx] = useState(null);
         const layoutRef = useRef({ x: 0, width });
@@ -140,7 +152,7 @@ const Sparkline = React.memo(
         const topPad = 14;
         const bottomPad = 22;
         const leftPad = 4;
-        const rightPad = 48;
+        const rightPad = 54; // room for money labels like "-$1,146.31"
         const chartH = height - topPad - bottomPad;
         const chartW = width - leftPad - rightPad;
 
@@ -156,6 +168,9 @@ const Sparkline = React.memo(
 
         const holdingsArr = rawPoints
             ? rawPoints.map((p) => Number(p.holdingsValue) || 0)
+            : null;
+        const realizedArr = rawPoints && mode === "value"
+            ? rawPoints.map((p) => Number(p.realizedPnl) || 0)
             : null;
 
         const toX = (i, len) => leftPad + (i / (len - 1)) * chartW;
@@ -197,20 +212,21 @@ const Sparkline = React.memo(
             );
         }
 
+        let realizedPath = null;
+        if (realizedArr && realizedArr.length >= 2) {
+            const { sMax: rMax, sMin: rMin } = buildScale(realizedArr);
+            realizedPath = buildPath(
+                realizedArr.map((v, i) => ({
+                    x: toX(i, realizedArr.length),
+                    y: toY(v, rMax, rMin),
+                })),
+            );
+        }
 
-        const yLabels = [hMax, (hMax + hMin) / 2, hMin].map((v) => {
-            const a = Math.abs(v);
-            const sign = v < 0 ? "-" : "";
-            return {
-                y: toY(v, hMax, hMin),
-                label:
-                    a >= 1
-                        ? `${sign}$${a.toFixed(2)}`
-                        : a >= 0.01
-                            ? `${sign}$${a.toFixed(3)}`
-                            : `${sign}$${a.toFixed(4)}`,
-            };
-        });
+        const yLabels = [hMax, (hMax + hMin) / 2, hMin].map((v) => ({
+            y: toY(v, hMax, hMin),
+            label: fmtMoney(v),
+        }));
 
         const tickIndexes =
             dates.length >= 3
@@ -230,11 +246,15 @@ const Sparkline = React.memo(
         const activePt = activeIdx !== null ? primaryPts[activeIdx] : null;
         const activeDate = activeIdx !== null ? dates[activeIdx] : null;
         const activeTotal = activeIdx !== null ? data[activeIdx] : null;
+        const activeReal =
+            activeIdx !== null && realizedArr ? realizedArr[activeIdx] : null;
         const activeHold =
-            activeIdx !== null && holdingsArr ? holdingsArr[activeIdx] : null;
+            activeIdx !== null && mode === "realized" && holdingsArr
+                ? holdingsArr[activeIdx]
+                : null;
 
         const tooltipW = 124;
-        const tooltipH = activeHold !== null ? 58 : 36;
+        const tooltipH = activeReal !== null || activeHold !== null ? 58 : 36;
         const tooltipX = activePt
             ? Math.min(
                 Math.max(activePt.x - tooltipW / 2, leftPad),
@@ -271,6 +291,7 @@ const Sparkline = React.memo(
             }),
         ).current;
 
+        const purpleColor = theme?.purple || "#7F77DD";
         const mintColor = theme?.mint || "#4ECDC4";
 
         return (
@@ -329,6 +350,18 @@ const Sparkline = React.memo(
                             strokeLinecap="round"
                             strokeLinejoin="round"
                             strokeDasharray="5 4"
+                            opacity={0.55}
+                        />
+                    )}
+                    {realizedPath && (
+                        <Path
+                            d={realizedPath}
+                            fill="none"
+                            stroke={purpleColor}
+                            strokeWidth={1.3}
+                            strokeLinecap="round"
+                            strokeLinejoin="round"
+                            strokeDasharray="2 4"
                             opacity={0.55}
                         />
                     )}
@@ -412,7 +445,20 @@ const Sparkline = React.memo(
                                 fill={color}
                                 fontSize="10"
                                 fontWeight="900"
-                            >{`P&L: ${(activeTotal || 0) >= 0 ? "+" : "-"}$${Math.abs(activeTotal || 0).toFixed(3)}`}</SvgText>
+                            >{mode === "realized"
+                                ? `P&L: ${fmtMoney(activeTotal, { sign: true })}`
+                                : `Total: ${fmtMoney(activeTotal)}`}</SvgText>
+                            {activeReal !== null && (
+                                <SvgText
+                                    x={tooltipX + 9}
+                                    y={tooltipY + 43}
+                                    fill={purpleColor}
+                                    fontSize="9"
+                                    fontWeight="700"
+                                >
+                                    {`PnL: ${fmtMoney(activeReal, { sign: true })}`}
+                                </SvgText>
+                            )}
                             {activeHold !== null && (
                                 <SvgText
                                     x={tooltipX + 9}
@@ -421,7 +467,7 @@ const Sparkline = React.memo(
                                     fontSize="9"
                                     fontWeight="700"
                                 >
-                                    {`Holdings: $${activeHold.toFixed(2)}`}
+                                    {`Holdings: ${fmtMoney(activeHold)}`}
                                 </SvgText>
                             )}
                             {holdingsArr && (
@@ -556,6 +602,56 @@ const DetailLine = ({ label, value, styles, color }) => (
     </View>
 );
 
+// Name shown for a position / trade / disposal. The engine sends a human
+// `label` (e.g. "Blend USDC (FixedV2)"); older responses only have `asset`.
+const displayName = (row) => row?.label || row?.asset;
+
+// Pair text for a trade row. DeFi moves are not USDC pairs, so they show the
+// label alone; trades keep the "<asset>/USDC" form (SWAPs use `gotLabel`).
+const tradePairText = (row) => {
+    if (row?.label && row?.category === "defi") return row.label;
+    const name = displayName(row) || "—";
+    return `${name}/${row?.gotLabel || "USDC"}`;
+};
+
+// Blend/DeFindex deposits and withdrawals are reported apart from trade USDC
+// flow. Older responses have none of these fields; nothing extra renders then.
+const hasDefiFlow = (data) =>
+    data?.defiUsdcDeposited != null ||
+    data?.defiUsdcWithdrawn != null ||
+    data?.netDefiFlow != null;
+
+const DefiFlowCards = ({ data, theme, styles }) => (
+    <View style={styles.metricCardsRow}>
+        <MetricCard
+            theme={theme}
+            label="IN"
+            value={fmtMoney(data.defiUsdcDeposited)}
+            styles={styles}
+        />
+        <MetricCard
+            theme={theme}
+            label="OUT"
+            value={fmtMoney(data.defiUsdcWithdrawn)}
+            styles={styles}
+        />
+        {/* netDefiFlow = withdrawn − deposited: positive means more came out. A
+            flow is not a gain, so it is shown unsigned with a direction label. */}
+        <MetricCard
+            theme={theme}
+            label={Number(data.netDefiFlow) > 0 ? "NET OUT" : "NET IN"}
+            value={
+                data.netDefiFlow == null ? "—" : fmtMoney(Math.abs(Number(data.netDefiFlow)))
+            }
+            styles={styles}
+        />
+    </View>
+);
+
+// winRate is null when the window has no speculative trades (DeFi moves only).
+const fmtWinRate = (winRate) =>
+    winRate == null ? "—" : `${Math.round(winRate)}%`;
+
 const WinRateRing = ({ winRate, theme, size = 112 }) => {
     const r = 41;
     const circ = 2 * Math.PI * r;
@@ -589,7 +685,7 @@ const WinRateRing = ({ winRate, theme, size = 112 }) => {
                 fontSize="22"
                 fontWeight="800"
             >
-                {Math.round(rate) + "%"}
+                {winRate == null ? "—" : Math.round(rate) + "%"}
             </SvgText>
             <SvgText
                 x={size / 2}
@@ -613,7 +709,7 @@ const TradeDetailView = ({
     totalTrades,
     winningTrades,
     losingTrades,
-    breakevenTrades,
+    otherTrades,
     tradeBreakdown,
     lastFiveTrades,
     hasData,
@@ -624,31 +720,7 @@ const TradeDetailView = ({
         showsVerticalScrollIndicator={false}
     >
         {!hasData ? (
-            <>
-                <View style={styles.statsRow}>
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.trade.totalTrades}
-                        label="Total Trades"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.trade.winningTrades}
-                        label="Winning"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.trade.losingTrades}
-                        label="Losing"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.trade.breakevenTrades}
-                        label="Breakeven"
-                        styles={styles}
-                    />
-                </View>
-                <EmptyState styles={styles} theme={theme} />
-            </>
+            <EmptyState styles={styles} theme={theme} />
         ) : (
             <>
                 <View style={styles.detailHeroRow}>
@@ -659,22 +731,22 @@ const TradeDetailView = ({
                         <View style={styles.bestWorstCard}>
                             <Text style={styles.bwLabel}>
                                 BEST TRADE{" "}
-                                {data.bestTrade?.asset ? `(${data.bestTrade.asset})` : ""}
+                                {displayName(data.bestTrade) ? `(${displayName(data.bestTrade)})` : ""}
                             </Text>
                             <Text style={[styles.bwValue, { color: theme.mint }]}>
                                 {data.bestTrade?.pnl != null
-                                    ? fmtUSD(data.bestTrade.pnl, 4)
+                                    ? fmtUSD(data.bestTrade.pnl)
                                     : "—"}
                             </Text>
                         </View>
                         <View style={styles.bestWorstCard}>
                             <Text style={styles.bwLabel}>
                                 WORST TRADE{" "}
-                                {data.worstTrade?.asset ? `(${data.worstTrade.asset})` : ""}
+                                {displayName(data.worstTrade) ? `(${displayName(data.worstTrade)})` : ""}
                             </Text>
                             <Text style={[styles.bwValue, { color: theme.rose }]}>
                                 {data.worstTrade?.pnl != null
-                                    ? fmtUSD(data.worstTrade.pnl, 4)
+                                    ? fmtUSD(data.worstTrade.pnl)
                                     : "—"}
                             </Text>
                         </View>
@@ -683,25 +755,29 @@ const TradeDetailView = ({
 
                 <View style={styles.statsRow}>
                     <StatCell
-                        value={totalTrades || "—"}
+                        value={totalTrades ? fmtCount(totalTrades) : "—"}
                         label="Total Trades"
                         styles={styles}
                     />
-                    <StatCell
-                        value={winningTrades || "—"}
-                        label="Winning"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={losingTrades || "—"}
-                        label="Losing"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={breakevenTrades || "—"}
-                        label="Breakeven"
-                        styles={styles}
-                    />
+                    {winningTrades !== null && (
+                        <StatCell
+                            value={winningTrades}
+                            label="Profitable sells"
+                            color={theme.mint}
+                            styles={styles}
+                        />
+                    )}
+                    {losingTrades !== null && (
+                        <StatCell
+                            value={losingTrades}
+                            label="Losing sells"
+                            color={theme.rose}
+                            styles={styles}
+                        />
+                    )}
+                    {otherTrades !== null && otherTrades !== undefined && (
+                        <StatCell value={otherTrades} label="Buys & other" styles={styles} />
+                    )}
                 </View>
 
                 <View style={styles.detailListCard}>
@@ -800,7 +876,7 @@ const TradeDetailView = ({
                                             { flex: 2, textAlign: "left", color: theme.text },
                                         ]}
                                     >
-                                        {trade.asset || "—"}/USDC
+                                        {tradePairText(trade)}
                                     </Text>
                                     <Text
                                         style={[
@@ -825,346 +901,6 @@ const TradeDetailView = ({
                             );
                         })
                     )}
-                </View>
-            </>
-        )}
-    </ScrollView>
-);
-
-const MetricsDetailView = ({
-    styles,
-    theme,
-    data,
-    temporaryDates,
-    isLiveChart,
-    hasData,
-}) => {
-    const [chartWidth, setChartWidth] = useState(300);
-
-    const chartPts = useMemo(() => {
-        if (!isLiveChart) return null;
-        const pts = data?.chart?.points || [];
-        const step = Math.max(1, Math.floor(pts.length / 60));
-        return pts.filter((_, i) => i % step === 0 || i === pts.length - 1);
-    }, [data?.chart?.points, isLiveChart]);
-
-    return (
-        <ScrollView
-            style={{ flex: 1 }}
-            contentContainerStyle={styles.detailScroll}
-            showsVerticalScrollIndicator={false}
-        >
-            {!hasData ? (
-                <>
-                    <View style={styles.detailListCard}>
-                        <Text style={styles.detailSectionLabel}>USDC FLOW</Text>
-                        <View style={styles.metricCardsRow}>
-                            <MetricCard
-                                theme={theme}
-                                label="USDC SPENT"
-                                value={PNL_EMPTY_DISPLAY.metrics.usdcSpent}
-                                styles={styles}
-                            />
-                            <MetricCard
-                                theme={theme}
-                                label="USDC RECEIVED"
-                                value={PNL_EMPTY_DISPLAY.metrics.usdcReceived}
-                                styles={styles}
-                            />
-                            <MetricCard
-                                theme={theme}
-                                label="NET USDC FLOW"
-                                value={PNL_EMPTY_DISPLAY.metrics.netUsdcFlow}
-                                styles={styles}
-                            />
-                        </View>
-                    </View>
-                    <View style={styles.statsRow}>
-                        <StatCell
-                            value={PNL_EMPTY_DISPLAY.metrics.totalTrades}
-                            label="Total Trades"
-                            styles={styles}
-                        />
-                        <StatCell
-                            value={PNL_EMPTY_DISPLAY.metrics.winRate}
-                            label="Win Rate"
-                            styles={styles}
-                        />
-                        <StatCell
-                            value={PNL_EMPTY_DISPLAY.metrics.activeDays}
-                            label="Active Days"
-                            styles={styles}
-                        />
-                    </View>
-                    <EmptyState styles={styles} theme={theme} />
-                </>
-            ) : (
-                <>
-                    <View style={styles.detailListCard}>
-                        <Text style={styles.detailSectionLabel}>USDC FLOW</Text>
-                        <View style={styles.metricCardsRow}>
-                            <MetricCard
-                                theme={theme}
-                                label="USDC SPENT"
-                                value={
-                                    data.usdcSpent != null ? `$${fmtNum(data.usdcSpent, 2)}` : "—"
-                                }
-                                styles={styles}
-                            />
-                            <MetricCard
-                                theme={theme}
-                                label="USDC RECEIVED"
-                                value={
-                                    data.usdcReceived != null
-                                        ? `$${fmtNum(data.usdcReceived, 2)}`
-                                        : "—"
-                                }
-                                styles={styles}
-                            />
-                            <MetricCard
-                                theme={theme}
-                                label="NET USDC FLOW"
-                                value={
-                                    data.netUSDCFlow != null ? fmtUSD(data.netUSDCFlow, 2) : "—"
-                                }
-                                color={Number(data.netUSDCFlow) >= 0 ? theme.mint : theme.rose}
-                                styles={styles}
-                            />
-                        </View>
-                    </View>
-
-                    <View style={styles.detailListCard}>
-                        <View style={styles.rowBetween}>
-                            <Text style={styles.detailSectionLabel}>
-                                REALIZED P&L OVER TIME
-                            </Text>
-                            {!isLiveChart && <Text style={styles.previewText}>PREVIEW</Text>}
-                        </View>
-                        <View onLayout={(e) => setChartWidth(e.nativeEvent.layout.width)}>
-                            <Sparkline
-                                data={
-                                    isLiveChart
-                                        ? chartPts.map(
-                                            (p) => Number(p.realizedPnl) || 0,
-                                        )
-                                        : [
-                                            -0.02, 0.04, 0.13, 0.18, 0.3, 0.2, 0.16, 0.15, 0.13,
-                                            0.11,
-                                        ]
-                                }
-                                rawPoints={isLiveChart ? chartPts : null}
-                                width={chartWidth}
-                                height={120}
-                                color={theme.purple}
-                                showDots={false}
-                                theme={theme}
-                                dates={
-                                    isLiveChart ? chartPts.map((p) => p.date) : temporaryDates
-                                }
-                            />
-                        </View>
-                    </View>
-
-                    <View style={styles.detailListCard}>
-                        <Text style={styles.detailSectionLabel}>MORE METRICS</Text>
-                        <DetailLine
-                            label="Profit Factor"
-                            value={
-                                data.profitFactor != null ? fmtNum(data.profitFactor, 2) : "—"
-                            }
-                            styles={styles}
-                        />
-                        <DetailLine
-                            label="Sharpe Ratio"
-                            value={
-                                data.sharpeRatio != null ? fmtNum(data.sharpeRatio, 2) : "—"
-                            }
-                            styles={styles}
-                        />
-                        <DetailLine
-                            label="Max Drawdown"
-                            value={data.maxDrawdown != null ? String(data.maxDrawdown) : "—"}
-                            color={theme.rose}
-                            styles={styles}
-                        />
-                        <DetailLine
-                            label="Active Days"
-                            value={data.activeDays != null ? String(data.activeDays) : "—"}
-                            styles={styles}
-                        />
-                    </View>
-                </>
-            )}
-        </ScrollView>
-    );
-};
-
-const DiagnosticsDetailView = ({
-    styles,
-    theme,
-    data,
-    positions,
-    largestPosition,
-    costBasisWarning,
-    onCostBasis,
-    hasData,
-}) => (
-    <ScrollView
-        style={{ flex: 1 }}
-        contentContainerStyle={styles.detailScroll}
-        showsVerticalScrollIndicator={false}
-    >
-        {!hasData ? (
-            <>
-                <Text style={styles.detailSectionLabel}>POSITION SUMMARY</Text>
-                <View style={styles.statsRow}>
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.diagnostics.rawCount}
-                        label="Raw Trades"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.diagnostics.collapsedCount}
-                        label="Collapsed"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.diagnostics.activeDays}
-                        label="Active Days"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={PNL_EMPTY_DISPLAY.diagnostics.positions}
-                        label="Positions"
-                        styles={styles}
-                    />
-                </View>
-                <EmptyState styles={styles} theme={theme} />
-            </>
-        ) : (
-            <>
-                {costBasisWarning && (
-                    <TouchableOpacity
-                        style={styles.warnBox}
-                        activeOpacity={0.8}
-                        onPress={onCostBasis}
-                    >
-                        <Icon
-                            name="warning-outline"
-                            size={18}
-                            color={theme.warn}
-                            type="ionicon"
-                        />
-                        <View style={{ flex: 1 }}>
-                            <Text style={[styles.warnTitle, { color: theme.warn }]}>
-                                Auto Cost Basis applied
-                            </Text>
-                            <Text style={styles.warnSub}>
-                                Using estimated cost basis for calculations.
-                            </Text>
-                        </View>
-                        <Icon
-                            name="chevron-forward"
-                            size={17}
-                            color={theme.warn}
-                            type="ionicon"
-                        />
-                    </TouchableOpacity>
-                )}
-
-                <Text style={styles.detailSectionLabel}>POSITION SUMMARY</Text>
-                <View style={styles.statsRow}>
-                    <StatCell
-                        value={data.rawCount ?? "—"}
-                        label="Raw Trades"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={data.collapsedCount ?? "—"}
-                        label="Collapsed"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={data.activeDays ?? "—"}
-                        label="Active Days"
-                        styles={styles}
-                    />
-                    <StatCell
-                        value={positions.length || "—"}
-                        label="Positions"
-                        styles={styles}
-                    />
-                </View>
-
-                {largestPosition ? (
-                    <View style={styles.detailListCard}>
-                        <Text style={styles.detailSectionLabel}>LARGEST POSITION</Text>
-                        <View style={styles.positionRow}>
-                            <View style={{ flex: 1 }}>
-                                <Text style={styles.positionAsset}>
-                                    {largestPosition.asset}
-                                </Text>
-                                <Text style={styles.positionMeta}>Asset</Text>
-                            </View>
-                            <View style={{ flex: 1, alignItems: "center" }}>
-                                <Text style={styles.positionValue}>
-                                    {fmtNum(largestPosition.remaining, 4)}
-                                </Text>
-                                <Text style={styles.positionMeta}>Amount</Text>
-                            </View>
-                            <View style={{ flex: 1, alignItems: "flex-end" }}>
-                                <Text style={styles.positionValue}>
-                                    ${fmtNum(largestPosition.currentValue, 2)}
-                                </Text>
-                                <Text style={[styles.positionMeta, { textAlign: "right" }]}>
-                                    Value (USD)
-                                </Text>
-                            </View>
-                        </View>
-                    </View>
-                ) : (
-                    <View style={styles.detailListCard}>
-                        <EmptyListState
-                            styles={styles}
-                            theme={theme}
-                            message="No open positions"
-                        />
-                    </View>
-                )}
-
-                <View style={styles.detailListCard}>
-                    <Text style={styles.detailSectionLabel}>DIAGNOSTICS</Text>
-                    <DetailLine
-                        label="Cost Basis Method"
-                        value={data.costBasisMethod || "Auto (Estimated)"}
-                        styles={styles}
-                    />
-                    <DetailLine
-                        label="Data Quality"
-                        value={data.dataQuality || "Good"}
-                        color={theme.mint}
-                        styles={styles}
-                    />
-                    <DetailLine
-                        label="Data Source"
-                        value={data.dataSource || "Stellar Network"}
-                        styles={styles}
-                    />
-                </View>
-
-                <View style={[styles.detailListCard, { marginBottom: 24 }]}>
-                    <Text
-                        style={[
-                            styles.detailSectionLabel,
-                            { color: theme.purple, letterSpacing: 0 },
-                        ]}
-                    >
-                        What does this mean?
-                    </Text>
-                    <Text style={styles.infoExplain}>
-                        Auto Cost Basis is used when trade history is incomplete or external
-                        data is missing. Some P&L values may be estimated.
-                    </Text>
                 </View>
             </>
         )}
@@ -1220,6 +956,7 @@ const PnlOverView = ({
     const [isDownloading, setIsDownloading] = useState(false);
     const [hideTotalPnL, setHideTotalPnL] = useState(false);
     const [heroChartWidth, setHeroChartWidth] = useState(300);
+    const [chartMode, setChartMode] = useState("value");
     const [fromDate, setFromDate] = useState(() => getRawRange("1week").from);
     const [toDate, setToDate] = useState(() => getRawRange("1week").to);
     const [showFromPicker, setShowFromPicker] = useState(false);
@@ -1288,55 +1025,49 @@ const PnlOverView = ({
     };
 
     const data = pnlInfo || {};
-    const totalPnL = hasData ? Number(data.totalPnL || 0) : null;
-    const totalUnrealized = hasData ? Number(data.totalUnrealized || 0) : null;
-    const totalRealized = hasData ? Number(data.totalRealized || 0) : null;
+    const model = useMemo(() => buildPnlModel(pnlInfo), [pnlInfo]);
+    const { hero } = model;
+    // null = no speculative trades in the window → "—". A missing field (older
+    // engine) keeps the previous 0% behaviour.
     const winRate =
-        hasData && data.winRate != null && Number.isFinite(Number(data.winRate))
-            ? Number(data.winRate)
-            : null;
-    const defiPositions = Array.isArray(data.defiPositions)
-        ? data.defiPositions
-        : [];
-    const pnlColor = (totalPnL ?? 0) >= 0 ? theme.mint : theme.rose;
-    const positions = Array.isArray(data.positions) ? data.positions : [];
-    const disposals = Array.isArray(data.disposals)
-        ? [...data.disposals].sort(
-            (a, b) => new Date(a.date || 0) - new Date(b.date || 0),
-        )
-        : [];
+        hasData && data.winRate !== null ? Number(data.winRate || 0) : null;
+    const pnlColor = (hero.totalPnL ?? 0) >= 0 ? theme.mint : theme.rose;
 
+    // tradeCount = speculative trades only (DeFi moves are in defiMoveCount).
+    // Older responses lack it and fall back to the raw/collapsed row counts.
     const totalTrades = hasData
-        ? Number(data.rawCount || data.collapsedCount || 0)
+        ? data.tradeCount != null
+            ? Number(data.tradeCount)
+            : Number(data.rawCount || data.collapsedCount || 0)
         : null;
-    const closedTrades = disposals.length
-        ? disposals.filter((d) => !d.costBasisUnknown)
-        : null;
-    const winningTrades =
-        hasData && Number.isFinite(Number(data.winningTrades))
-            ? Number(data.winningTrades)
-            : !hasData
-                ? null
-                : closedTrades
-                    ? closedTrades.filter((d) => Number(d.pnl) > 0).length
-                    : winRate != null
-                        ? Math.round(
-                            (totalTrades * Math.max(0, Math.min(100, winRate))) / 100,
-                        )
-                        : null;
-    const losingTrades =
-        hasData && Number.isFinite(Number(data.losingTrades))
-            ? Number(data.losingTrades)
-            : !hasData
-                ? null
-                : closedTrades
-                    ? closedTrades.filter((d) => Number(d.pnl) < 0).length
-                    : winningTrades != null
-                        ? Math.max(0, (totalTrades || 0) - winningTrades)
-                        : null;
-    const breakevenTrades = hasData ? Number(data.breakevenTrades || 0) : null;
+    const defiMoveCount = hasData ? Number(data.defiMoveCount || 0) : 0;
+    // Show the trade section when there were speculative trades, or when an
+    // older engine (no tradeCount) reported any activity at all.
+    const hasTrades = hasData && (totalTrades ?? 0) > 0;
+    const activitySummary = [
+        hasTrades ? `${fmtCount(totalTrades)} ${totalTrades === 1 ? "trade" : "trades"}` : "No trades",
+        defiMoveCount > 0 ? `${defiMoveCount} DeFi ${defiMoveCount === 1 ? "move" : "moves"}` : null,
+        // Active days only when there is room (no win rate in front of it).
+        !hasTrades && data.activeDays
+            ? `${data.activeDays} active ${data.activeDays === 1 ? "day" : "days"}`
+            : null,
+    ]
+        .filter(Boolean)
+        .join(" · ");
 
-    const { chartData, chartDates, chartRawPoints, isLiveChart } = useMemo(() => {
+    // usdcSpent / netUSDCFlow are trade-only. A DeFi-only wallet (no trade USDC
+    // flow) summarises its DeFi movement instead of showing "$0.00 spent".
+    const hasTradeFlow =
+        Number(data.usdcSpent || 0) !== 0 || Number(data.usdcReceived || 0) !== 0;
+    const metricsSummary =
+        !hasTradeFlow && hasDefiFlow(data)
+            ? `DeFi in ${fmtMoney(data.defiUsdcDeposited)} · out ${fmtMoney(data.defiUsdcWithdrawn)}`
+            : `${fmtMoney(data.usdcSpent)} spent · ${fmtUSD(data.netUSDCFlow)} net flow`;
+    // Real counts only (engine field or counted from disposals); never estimated.
+    const winningTrades = hasData ? model.trades.wins : null;
+    const losingTrades = hasData ? model.trades.losses : null;
+
+    const { chartData, chartRealized, chartDates, chartRawPoints } = useMemo(() => {
         const pts = data?.chart?.points;
         if (Array.isArray(pts) && pts.length >= 2) {
             const step = Math.max(1, Math.floor(pts.length / 60));
@@ -1345,32 +1076,26 @@ const PnlOverView = ({
             );
             return {
                 chartData: sampled.map(
-                    (p) => Number(p.realizedPnl) || 0,
+                    (p) => Number(p.holdingsValue) + Number(p.realizedPnl),
                 ),
+                chartRealized: sampled.map((p) => Number(p.realizedPnl) || 0),
                 chartDates: sampled.map((p) => p.date),
                 chartRawPoints: sampled,
-                isLiveChart: true,
             };
         }
-        return {
-            chartData: null,
-            chartDates: [],
-            chartRawPoints: null,
-            isLiveChart: false,
-        };
+        return { chartData: null, chartRealized: null, chartDates: [], chartRawPoints: null };
     }, [data?.chart?.points]);
-
-    const temporaryDates = useMemo(() => {
-        const now = new Date();
-        return Array.from({ length: 10 }, (_, i) => {
-            const d = new Date(now);
-            d.setDate(now.getDate() - (9 - i));
-            return d.toISOString();
-        });
-    }, []);
-
-    const largestPosition = hasData ? data.largestPosition : null;
-    const costBasisWarning = data.costBasisWarning ?? false;
+    // Realized P&L view only when the series actually moves (a DeFi-only wallet
+    // has ~0 realized all period, so that view would be a flat line).
+    const hasRealizedSeries =
+        !!chartRealized &&
+        Math.max(...chartRealized) - Math.min(...chartRealized) >= 0.01;
+    const shownChartMode = hasRealizedSeries ? chartMode : "value";
+    const shownChart = shownChartMode === "realized" ? chartRealized : chartData;
+    const chartColor =
+        shownChartMode === "realized"
+            ? chartRealized[chartRealized.length - 1] < 0 ? theme.rose : theme.mint
+            : pnlColor;
 
     const tradeBreakdown = useMemo(() => {
         if (!hasData) return [];
@@ -1378,8 +1103,9 @@ const PnlOverView = ({
             return data.tradeBreakdown;
         if (Array.isArray(data.disposals) && data.disposals.length) {
             const assetMap = {};
-            data.disposals.forEach((d) => {
-                const key = d.asset;
+            // Trades only: DeFi exits are not part of the win rate either.
+            data.disposals.filter((d) => d?.category !== "defi").forEach((d) => {
+                const key = tradePairText(d);
                 if (!assetMap[key]) assetMap[key] = { pnl: 0, count: 0, wins: 0 };
                 assetMap[key].pnl += Number(d.pnl) || 0;
                 assetMap[key].count += 1;
@@ -1388,8 +1114,8 @@ const PnlOverView = ({
             return Object.entries(assetMap)
                 .sort((a, b) => Math.abs(b[1].pnl) - Math.abs(a[1].pnl))
                 .slice(0, 4)
-                .map(([asset, val]) => ({
-                    pair: `${asset}/USDC`,
+                .map(([pair, val]) => ({
+                    pair,
                     count: val.count,
                     pnl: val.pnl,
                     winPct:
@@ -1405,7 +1131,7 @@ const PnlOverView = ({
         return [...data.disposals]
             .sort((a, b) => new Date(b.date || 0) - new Date(a.date || 0))
             .slice(0, 5)
-            .map((d) => ({ ...d, side: "Sell" }));
+            .map((d) => ({ ...d, side: d.category === "defi" ? "Exit" : "Sell" }));
     }, [data.disposals, hasData]);
 
     const toggleSection = (section) => {
@@ -1421,8 +1147,7 @@ const PnlOverView = ({
     const detailTitle =
         {
             trade: "Trade Performance",
-            metrics: "Performance Metrics",
-            diagnostics: "Portfolio Diagnostics",
+            warnings: "Data Notes",
             costBasis: "About Auto Cost Basis",
         }[detailType] || "";
 
@@ -1456,30 +1181,17 @@ const PnlOverView = ({
                         totalTrades={totalTrades}
                         winningTrades={winningTrades}
                         losingTrades={losingTrades}
-                        breakevenTrades={breakevenTrades}
+                        otherTrades={hasData ? fmtCount(model.trades.other) : null}
                         tradeBreakdown={tradeBreakdown}
                         lastFiveTrades={lastFiveTrades}
                     />
                 )}
-                {detailType === "metrics" && (
-                    <MetricsDetailView
+                {detailType === "warnings" && (
+                    <WarningsDetailView
                         styles={styles}
                         theme={theme}
                         data={data}
-                        hasData={hasData}
-                        temporaryDates={temporaryDates}
-                        isLiveChart={isLiveChart}
-                    />
-                )}
-                {detailType === "diagnostics" && (
-                    <DiagnosticsDetailView
-                        styles={styles}
-                        theme={theme}
-                        data={data}
-                        hasData={hasData}
-                        positions={positions}
-                        largestPosition={largestPosition}
-                        costBasisWarning={costBasisWarning}
+                        warnings={model.warnings}
                         onCostBasis={() => openDetail("costBasis")}
                     />
                 )}
@@ -1493,6 +1205,34 @@ const PnlOverView = ({
             </View>
         );
     }
+
+    const periodLabel =
+        (TIMELINES.find((t) => t.value === selectedTimeline) || {}).label || "";
+    const signTone = (v) =>
+        v === null || v === undefined || Number(v) === 0
+            ? theme.dim
+            : Number(v) > 0 ? theme.mint : theme.rose;
+    const showCashFlow = hasTradeFlow || hasDefiFlow(data);
+
+    const periodChips = (
+        <View style={styles.chipRow}>
+            {TIMELINES.map((item) => {
+                const active = selectedTimeline === item.value;
+                return (
+                    <TouchableOpacity
+                        key={item.value}
+                        activeOpacity={0.8}
+                        onPress={() => setSelectedTimeline(item.value)}
+                        style={[styles.chip, active && styles.chipActive]}
+                    >
+                        <Text style={[styles.chipText, active && styles.chipTextActive]}>
+                            {item.label}
+                        </Text>
+                    </TouchableOpacity>
+                );
+            })}
+        </View>
+    );
 
     return (
         <View
@@ -1534,85 +1274,123 @@ const PnlOverView = ({
                             </View>
                         ) : !hasData ? (
                             <>
-                                <View style={styles.metricCardsRow}>
-                                    <MetricCard
-                                        theme={theme}
-                                        label="TOTAL P&L"
-                                        value={PNL_EMPTY_DISPLAY.hero.totalPnl}
-                                        styles={styles}
-                                        borderColor={theme.purple}
-                                    />
-                                    <MetricCard
-                                        theme={theme}
-                                        label="UNREALIZED"
-                                        value={PNL_EMPTY_DISPLAY.hero.unrealized}
-                                        styles={styles}
-                                        borderColor={theme.border}
-                                    />
-                                    <MetricCard
-                                        theme={theme}
-                                        label="REALIZED"
-                                        value={PNL_EMPTY_DISPLAY.hero.realized}
-                                        styles={styles}
-                                        borderColor={theme.border}
-                                    />
-                                </View>
-                                <View style={styles.noChartWrap}>
+                                <View style={styles.emptyHero}>
                                     <Icon
                                         name="bar-chart-outline"
-                                        size={28}
+                                        size={30}
                                         color={theme.dim}
                                         type="ionicon"
                                     />
-                                    <Text style={styles.noChartText}>
+                                    <Text style={styles.emptyHeroTitle}>
+                                        No P&L activity in this period
+                                    </Text>
+                                    <Text style={styles.emptyHeroSub}>
                                         {PNL_EMPTY_DISPLAY.guidance}
                                     </Text>
                                 </View>
+                                {periodChips}
                             </>
                         ) : (
                             <>
-                                <View style={styles.metricCardsRow}>
-                                    <MetricCard
-                                        theme={theme}
-                                        label="TOTAL P&L"
-                                        value={fmtUSD(totalPnL, 4)}
-                                        color={pnlColor}
-                                        styles={styles}
-                                        borderColor={theme.purple}
-                                    />
-                                    <MetricCard
-                                        theme={theme}
-                                        label="UNREALIZED"
-                                        value={fmtUSD(totalUnrealized, 4)}
-                                        color={totalUnrealized >= 0 ? theme.mint : theme.rose}
-                                        styles={styles}
-                                        borderColor={theme.border}
-                                    />
-                                    <MetricCard
-                                        theme={theme}
-                                        label="REALIZED"
-                                        value={fmtUSD(totalRealized, 4)}
-                                        color={totalRealized >= 0 ? theme.mint : theme.rose}
-                                        styles={styles}
-                                        borderColor={theme.border}
-                                    />
-                                </View>
-                                {chartData && chartData.length >= 2 ? (
+                                {hero.value !== null && (
+                                    <>
+                                        <Text style={styles.heroLabel}>{hero.valueLabel}</Text>
+                                        <Text
+                                            style={styles.heroValue}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                        >
+                                            {fmtMoney(hero.value)}
+                                        </Text>
+                                    </>
+                                )}
+                                {hero.totalPnL !== null && (
+                                    <View style={styles.heroPnlRow}>
+                                        <Icon
+                                            name={hero.totalPnL < 0 ? "trending-down" : "trending-up"}
+                                            size={hero.value !== null ? 18 : 24}
+                                            color={signTone(hero.totalPnL)}
+                                            type="ionicon"
+                                        />
+                                        <Text
+                                            style={[
+                                                hero.value !== null ? styles.heroPnl : styles.heroPnlLarge,
+                                                { color: signTone(hero.totalPnL) },
+                                            ]}
+                                            numberOfLines={1}
+                                            adjustsFontSizeToFit
+                                            minimumFontScale={0.5}
+                                        >
+                                            {fmtMoney(hero.totalPnL, { sign: true })}
+                                            {hero.pnlPct !== null ? ` (${fmtPct(hero.pnlPct)})` : ""}
+                                        </Text>
+                                        <Text style={styles.heroPeriod}>{periodLabel} P&L</Text>
+                                    </View>
+                                )}
+                                {periodChips}
+                                {shownChart && shownChart.length >= 2 && (
                                     <View style={styles.chartWrap}>
+                                        {hasRealizedSeries && (
+                                            <View style={styles.chartToggle}>
+                                                {[
+                                                    ["value", "Value"],
+                                                    ["realized", "Realized P&L"],
+                                                ].map(([mode, label]) => {
+                                                    const active = shownChartMode === mode;
+                                                    return (
+                                                        <TouchableOpacity
+                                                            key={mode}
+                                                            activeOpacity={0.8}
+                                                            onPress={() => setChartMode(mode)}
+                                                            style={[
+                                                                styles.chartToggleBtn,
+                                                                active && styles.chartToggleBtnActive,
+                                                            ]}
+                                                        >
+                                                            <Text
+                                                                style={[
+                                                                    styles.chartToggleText,
+                                                                    active && styles.chartToggleTextActive,
+                                                                ]}
+                                                            >
+                                                                {label}
+                                                            </Text>
+                                                        </TouchableOpacity>
+                                                    );
+                                                })}
+                                            </View>
+                                        )}
                                         <Sparkline
-                                            data={chartData}
+                                            key={shownChartMode}
+                                            data={shownChart}
                                             dates={chartDates}
                                             rawPoints={chartRawPoints}
                                             width={heroChartWidth}
                                             height={80}
-                                            color={pnlColor}
+                                            color={chartColor}
                                             theme={theme}
+                                            mode={shownChartMode}
                                         />
+                                        <Text style={styles.chartNote}>
+                                            {shownChartMode === "realized"
+                                                ? "Profit locked in by sells, added up over the period"
+                                                : "Value includes deposits and withdrawals"}
+                                        </Text>
                                     </View>
-                                ) : (
-                                    <View style={styles.noChartWrap}>
-                                        <Text style={styles.noChartSub}>
-                                            Chart data unavailable
+                                )}
+                                {(hero.realized !== null || hero.unrealized !== null) && (
+                                    <View style={styles.heroSplitRow}>
+                                        <Text style={styles.heroSplitText}>
+                                            Realized{" "}
+                                            <Text style={[styles.heroSplitValue, { color: signTone(hero.realized) }]}>
+                                                {fmtMoney(hero.realized, { sign: true })}
+                                            </Text>
+                                        </Text>
+                                        <Text style={styles.heroSplitText}>
+                                            Unrealized{" "}
+                                            <Text style={[styles.heroSplitValue, { color: signTone(hero.unrealized) }]}>
+                                                {fmtMoney(hero.unrealized, { sign: true })}
+                                            </Text>
                                         </Text>
                                     </View>
                                 )}
@@ -1620,569 +1398,203 @@ const PnlOverView = ({
                         )}
                     </View>
 
-                    <AnalyticsRow
-                        title="Trade Performance"
-                        summary={
-                            hasData
-                                ? `${winRate != null ? `${Math.round(winRate)}% win rate` : "Win rate —"} · ${totalTrades} trades`
-                                : PNL_EMPTY_DISPLAY.trade.summary
-                        }
-                        icon="pie-chart-outline"
-                        expanded={expandedSection === "trade"}
-                        onPress={() => toggleSection("trade")}
-                        styles={styles}
-                        theme={theme}
-                    />
-                    {expandedSection === "trade" && (
-                        <View style={styles.expandedCard}>
-                            {!hasData ? (
-                                <>
-                                    <View style={styles.statsRow}>
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.trade.totalTrades}
-                                            label="Total Trades"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.trade.winningTrades}
-                                            label="Winning"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.trade.losingTrades}
-                                            label="Losing"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.trade.breakevenTrades}
-                                            label="Breakeven"
-                                            styles={styles}
-                                        />
-                                    </View>
-                                    <EmptyState styles={styles} theme={theme} />
-                                </>
-                            ) : (
-                                <>
-                                    <View style={styles.tradeTop}>
-                                        <View style={styles.ringWrap}>
-                                            <WinRateRing winRate={winRate} theme={theme} />
-                                        </View>
-                                        <View style={styles.bestWorstColumn}>
-                                            <View style={styles.bestWorstCard}>
-                                                <Text style={styles.bwLabel}>
-                                                    Best Trade{" "}
-                                                    {data.bestTrade?.asset
-                                                        ? `(${data.bestTrade.asset})`
-                                                        : ""}
-                                                </Text>
-                                                <Text style={[styles.bwValue, { color: theme.mint }]}>
-                                                    {data.bestTrade?.pnl != null
-                                                        ? fmtUSD(data.bestTrade.pnl, 4)
-                                                        : "—"}
-                                                </Text>
-                                            </View>
-                                            <View style={styles.bestWorstCard}>
-                                                <Text style={styles.bwLabel}>
-                                                    Worst Trade{" "}
-                                                    {data.worstTrade?.asset
-                                                        ? `(${data.worstTrade.asset})`
-                                                        : ""}
-                                                </Text>
-                                                <Text style={[styles.bwValue, { color: theme.rose }]}>
-                                                    {data.worstTrade?.pnl != null
-                                                        ? fmtUSD(data.worstTrade.pnl, 4)
-                                                        : "—"}
-                                                </Text>
-                                            </View>
-                                        </View>
-                                    </View>
-                                    <View style={styles.statsRow}>
-                                        <StatCell
-                                            value={totalTrades ?? "—"}
-                                            label="Total Trades"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={winningTrades ?? "—"}
-                                            label="Winning"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={losingTrades ?? "—"}
-                                            label="Losing"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={breakevenTrades ?? "—"}
-                                            label="Breakeven"
-                                            styles={styles}
-                                        />
-                                    </View>
-                                </>
-                            )}
-                            <TouchableOpacity
-                                activeOpacity={0.8}
-                                style={styles.detailButton}
-                                onPress={() => openDetail("trade")}
-                            >
-                                <Text style={styles.detailButtonText}>
-                                    View Trade Breakdown
-                                </Text>
-                                <Icon
-                                    name="chevron-forward"
-                                    size={18}
-                                    color={theme.text}
-                                    type="ionicon"
-                                />
-                            </TouchableOpacity>
-                        </View>
-                    )}
+                    {hasData && !loading && (
+                        <>
+                            <WarningsLine
+                                warnings={model.warnings}
+                                onPress={() => openDetail("warnings")}
+                                styles={styles}
+                                theme={theme}
+                            />
+                            <HoldingsSection
+                                holdings={model.holdings}
+                                styles={styles}
+                                theme={theme}
+                            />
+                            <DebtSection debt={model.debt} styles={styles} theme={theme} />
 
-                    <AnalyticsRow
-                        title="Performance Metrics"
-                        summary={
-                            hasData
-                                ? `$${fmtNum(data.usdcSpent ?? 0, 2)} spent · ${fmtUSD(data.netUSDCFlow ?? 0, 2)} net flow`
-                                : PNL_EMPTY_DISPLAY.metrics.summary
-                        }
-                        icon="stats-chart-outline"
-                        expanded={expandedSection === "metrics"}
-                        onPress={() => toggleSection("metrics")}
-                        styles={styles}
-                        theme={theme}
-                    />
-                    {expandedSection === "metrics" && (
-                        <View style={styles.expandedCard}>
-                            {!hasData ? (
-                                <>
-                                    <Text style={styles.detailSectionLabel}>USDC FLOW</Text>
-                                    <View style={styles.metricCardsRow}>
-                                        <MetricCard
-                                            theme={theme}
-                                            label="USDC SPENT"
-                                            value={PNL_EMPTY_DISPLAY.metrics.usdcSpent}
-                                            styles={styles}
-                                        />
-                                        <MetricCard
-                                            theme={theme}
-                                            label="USDC RECEIVED"
-                                            value={PNL_EMPTY_DISPLAY.metrics.usdcReceived}
-                                            styles={styles}
-                                        />
-                                        <MetricCard
-                                            theme={theme}
-                                            label="NET USDC FLOW"
-                                            value={PNL_EMPTY_DISPLAY.metrics.netUsdcFlow}
-                                            styles={styles}
-                                        />
-                                    </View>
-                                    <Text style={[styles.detailSectionLabel, { marginTop: 18 }]}>
-                                        TRADING STATS
-                                    </Text>
-                                    <View style={styles.statsRow}>
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.metrics.totalTrades}
-                                            label="Total Trades"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.metrics.winRate}
-                                            label="Win Rate"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.metrics.activeDays}
-                                            label="Active Days"
-                                            styles={styles}
-                                        />
-                                    </View>
-                                    <EmptyState styles={styles} theme={theme} />
-                                </>
-                            ) : (
-                                <>
-                                    <Text style={styles.detailSectionLabel}>USDC FLOW</Text>
-                                    <View style={styles.metricCardsRow}>
-                                        <MetricCard
-                                            theme={theme}
-                                            label="USDC SPENT"
-                                            value={
-                                                data.usdcSpent != null
-                                                    ? `$${fmtNum(data.usdcSpent, 2)}`
-                                                    : "—"
-                                            }
-                                            styles={styles}
-                                        />
-                                        <MetricCard
-                                            theme={theme}
-                                            label="USDC RECEIVED"
-                                            value={
-                                                data.usdcReceived != null
-                                                    ? `$${fmtNum(data.usdcReceived, 2)}`
-                                                    : "—"
-                                            }
-                                            styles={styles}
-                                        />
-                                        <MetricCard
-                                            theme={theme}
-                                            label="NET USDC FLOW"
-                                            value={
-                                                data.netUSDCFlow != null
-                                                    ? fmtUSD(data.netUSDCFlow, 2)
-                                                    : "—"
-                                            }
-                                            color={theme.rose}
-                                            styles={styles}
-                                        />
-                                    </View>
-                                    <Text style={[styles.detailSectionLabel, { marginTop: 18 }]}>
-                                        TRADING STATS
-                                    </Text>
-                                    <View style={styles.statsRow}>
-                                        <StatCell
-                                            value={totalTrades ?? "—"}
-                                            label="Total Trades"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={winRate != null ? `${Math.round(winRate)}%` : "—"}
-                                            label="Win Rate"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={data.activeDays ?? "—"}
-                                            label="Active Days"
-                                            styles={styles}
-                                        />
-                                    </View>
-                                </>
-                            )}
-                            <TouchableOpacity
-                                activeOpacity={0.8}
-                                style={styles.detailButton}
-                                onPress={() => openDetail("metrics")}
-                            >
-                                <Text style={styles.detailButtonText}>View All Metrics</Text>
-                                <Icon
-                                    name="chevron-forward"
-                                    size={18}
-                                    color={theme.text}
-                                    type="ionicon"
-                                />
-                            </TouchableOpacity>
-                        </View>
-                    )}
-
-                    <AnalyticsRow
-                        title="Portfolio Diagnostics"
-                        summary={
-                            hasData
-                                ? `${data.rawCount ?? 0} raw · ${data.collapsedCount ?? 0} collapsed · ${data.activeDays ?? 0} days`
-                                : PNL_EMPTY_DISPLAY.diagnostics.summary
-                        }
-                        icon="warning-outline"
-                        iconColor={theme.warn}
-                        expanded={expandedSection === "diagnostics"}
-                        onPress={() => toggleSection("diagnostics")}
-                        styles={styles}
-                        theme={theme}
-                    />
-                    {expandedSection === "diagnostics" && (
-                        <View style={styles.expandedCard}>
-                            {!hasData ? (
-                                <>
-                                    <View style={styles.statsRow}>
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.diagnostics.rawCount}
-                                            label="Raw Trades"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.diagnostics.collapsedCount}
-                                            label="Collapsed"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.diagnostics.activeDays}
-                                            label="Active Days"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={PNL_EMPTY_DISPLAY.diagnostics.positions}
-                                            label="Positions"
-                                            styles={styles}
-                                        />
-                                    </View>
-                                    <EmptyState styles={styles} theme={theme} />
-                                </>
-                            ) : (
-                                <>
-                                    {costBasisWarning && (
+                            <AnalyticsRow
+                                title="Trade Performance"
+                                summary={
+                                    hasTrades
+                                        ? `${fmtWinRate(winRate)} win rate · ${activitySummary}`
+                                        : activitySummary
+                                }
+                                icon="pie-chart-outline"
+                                expanded={expandedSection === "trade"}
+                                onPress={() => toggleSection("trade")}
+                                styles={styles}
+                                theme={theme}
+                            />
+                            {expandedSection === "trade" && (
+                                <View style={styles.expandedCard}>
+                                    {hasTrades && (
+                                        <>
+                                            <View style={styles.tradeTop}>
+                                                <View style={styles.ringWrap}>
+                                                    <WinRateRing winRate={winRate} theme={theme} />
+                                                </View>
+                                                <View style={styles.bestWorstColumn}>
+                                                    <View style={styles.bestWorstCard}>
+                                                        <Text style={styles.bwLabel}>
+                                                            Best Trade{" "}
+                                                            {displayName(data.bestTrade)
+                                                                ? `(${displayName(data.bestTrade)})`
+                                                                : ""}
+                                                        </Text>
+                                                        <Text style={[styles.bwValue, { color: theme.mint }]}>
+                                                            {data.bestTrade?.pnl != null
+                                                                ? fmtUSD(data.bestTrade.pnl)
+                                                                : "—"}
+                                                        </Text>
+                                                    </View>
+                                                    <View style={styles.bestWorstCard}>
+                                                        <Text style={styles.bwLabel}>
+                                                            Worst Trade{" "}
+                                                            {displayName(data.worstTrade)
+                                                                ? `(${displayName(data.worstTrade)})`
+                                                                : ""}
+                                                        </Text>
+                                                        <Text style={[styles.bwValue, { color: theme.rose }]}>
+                                                            {data.worstTrade?.pnl != null
+                                                                ? fmtUSD(data.worstTrade.pnl)
+                                                                : "—"}
+                                                        </Text>
+                                                    </View>
+                                                </View>
+                                            </View>
+                                            <View style={styles.statsRow}>
+                                                <StatCell
+                                                    value={fmtCount(totalTrades)}
+                                                    label="Total Trades"
+                                                    styles={styles}
+                                                />
+                                                {winningTrades !== null && (
+                                                    <StatCell
+                                                        value={winningTrades}
+                                                        label="Profitable sells"
+                                                        color={theme.mint}
+                                                        styles={styles}
+                                                    />
+                                                )}
+                                                {losingTrades !== null && (
+                                                    <StatCell
+                                                        value={losingTrades}
+                                                        label="Losing sells"
+                                                        color={theme.rose}
+                                                        styles={styles}
+                                                    />
+                                                )}
+                                                {model.trades.other !== null && (
+                                                    <StatCell
+                                                        value={fmtCount(model.trades.other)}
+                                                        label="Buys & other"
+                                                        styles={styles}
+                                                    />
+                                                )}
+                                            </View>
+                                        </>
+                                    )}
+                                    {[
+                                        ["First activity", model.trades.firstDate && shortDate(model.trades.firstDate)],
+                                        ["Last activity", model.trades.lastDate && shortDate(model.trades.lastDate)],
+                                        ["Most traded", hasTrades ? model.trades.mostTraded : null],
+                                        ["DeFi moves", defiMoveCount > 0 ? String(defiMoveCount) : null],
+                                    ]
+                                        .filter(([, v]) => v)
+                                        .map(([label, v]) => (
+                                            <DetailLine key={label} label={label} value={v} styles={styles} />
+                                        ))}
+                                    {hasTrades && (
                                         <TouchableOpacity
                                             activeOpacity={0.8}
-                                            style={styles.warnBox}
-                                            onPress={() => openDetail("costBasis")}
+                                            style={styles.detailButton}
+                                            onPress={() => openDetail("trade")}
                                         >
-                                            <Icon
-                                                name="warning-outline"
-                                                size={18}
-                                                color={theme.warn}
-                                                type="ionicon"
-                                            />
-                                            <View style={{ flex: 1 }}>
-                                                <Text style={[styles.warnTitle, { color: theme.warn }]}>
-                                                    Auto Cost Basis applied
-                                                </Text>
-                                                <Text style={styles.warnSub}>
-                                                    Using estimated cost basis for calculations.
-                                                </Text>
-                                            </View>
+                                            <Text style={styles.detailButtonText}>
+                                                View Trade Breakdown
+                                            </Text>
                                             <Icon
                                                 name="chevron-forward"
-                                                size={17}
-                                                color={theme.warn}
+                                                size={18}
+                                                color={theme.text}
                                                 type="ionicon"
                                             />
                                         </TouchableOpacity>
                                     )}
-                                    <View style={styles.statsRow}>
-                                        <StatCell
-                                            value={data.rawCount ?? "—"}
-                                            label="Raw Trades"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={data.collapsedCount ?? "—"}
-                                            label="Collapsed"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={data.activeDays ?? "—"}
-                                            label="Active Days"
-                                            styles={styles}
-                                        />
-                                        <StatCell
-                                            value={positions.length || "—"}
-                                            label="Positions"
-                                            styles={styles}
-                                        />
-                                    </View>
-                                    {largestPosition && (
-                                        <View style={styles.positionCard}>
-                                            <Text style={styles.detailSectionLabel}>
-                                                LARGEST POSITION
-                                            </Text>
-                                            <View style={styles.positionRow}>
-                                                <View style={{ flex: 1 }}>
-                                                    <Text style={styles.positionAsset}>
-                                                        {largestPosition.asset}
-                                                    </Text>
-                                                    <Text style={styles.positionMeta}>Asset</Text>
-                                                </View>
-                                                <View style={{ flex: 1, alignItems: "center" }}>
-                                                    <Text style={styles.positionValue}>
-                                                        {fmtNum(largestPosition.remaining, 4)}
-                                                    </Text>
-                                                    <Text style={styles.positionMeta}>Amount</Text>
-                                                </View>
-                                                <View style={{ flex: 1, alignItems: "flex-end" }}>
-                                                    <Text style={styles.positionValue}>
-                                                        ${fmtNum(largestPosition.currentValue, 2)}
-                                                    </Text>
-                                                    <Text
-                                                        style={[
-                                                            styles.positionMeta,
-                                                            { textAlign: "right" },
-                                                        ]}
-                                                    >
-                                                        Value (USD)
-                                                    </Text>
-                                                </View>
-                                            </View>
-                                        </View>
-                                    )}
-                                </>
-                            )}
-                            <TouchableOpacity
-                                activeOpacity={0.8}
-                                style={styles.detailButton}
-                                onPress={() => openDetail("diagnostics")}
-                            >
-                                <Text style={styles.detailButtonText}>
-                                    View Full Diagnostics
-                                </Text>
-                                <Icon
-                                    name="chevron-forward"
-                                    size={18}
-                                    color={theme.text}
-                                    type="ionicon"
-                                />
-                            </TouchableOpacity>
-                        </View>
-                    )}
-
-                    {hasData && defiPositions.length > 0 && (
-                        <>
-                            <AnalyticsRow
-                                title="DeFi Positions"
-                                summary={`${defiPositions.length} vault${defiPositions.length > 1 ? "s" : ""} · $${fmtNum(
-                                    defiPositions.reduce((s, p) => s + (Number(p.currentValue) || 0), 0),
-                                    2,
-                                )} · ${fmtUSD(
-                                    defiPositions.reduce((s, p) => s + (Number(p.pnl) || 0), 0),
-                                    2,
-                                )}`}
-                                icon="layers-outline"
-                                iconColor={theme.mint}
-                                expanded={expandedSection === "defi"}
-                                onPress={() => toggleSection("defi")}
-                                styles={styles}
-                                theme={theme}
-                            />
-                            {expandedSection === "defi" && (
-                                <View style={styles.expandedCard}>
-                                    {(data.defiUsdcDeposited != null ||
-                                        data.defiUsdcWithdrawn != null) && (
-                                        <View style={styles.metricCardsRow}>
-                                            <MetricCard
-                                                theme={theme}
-                                                label="DEPOSITED"
-                                                value={`$${fmtNum(data.defiUsdcDeposited, 2)}`}
-                                                styles={styles}
-                                            />
-                                            <MetricCard
-                                                theme={theme}
-                                                label="WITHDRAWN"
-                                                value={`$${fmtNum(data.defiUsdcWithdrawn, 2)}`}
-                                                styles={styles}
-                                            />
-                                            <MetricCard
-                                                theme={theme}
-                                                label="NET FLOW"
-                                                value={fmtUSD(data.netDefiFlow, 2)}
-                                                color={
-                                                    Number(data.netDefiFlow) >= 0 ? theme.mint : theme.rose
-                                                }
-                                                styles={styles}
-                                            />
-                                        </View>
-                                    )}
-                                    {defiPositions.map((p, i) => {
-                                        const pnl = Number(p.pnl) || 0;
-                                        const unreal = Number(p.unrealized) || 0;
-                                        const real = Number(p.realized) || 0;
-                                        return (
-                                            <View
-                                                key={`${p.issuer || p.asset}-${i}`}
-                                                style={styles.positionCard}
-                                            >
-                                                <View style={styles.positionRow}>
-                                                    <View style={{ flex: 1 }}>
-                                                        <Text style={styles.positionAsset} numberOfLines={1}>
-                                                            {p.label || p.asset}
-                                                        </Text>
-                                                        <Text style={styles.positionMeta} numberOfLines={1}>
-                                                            {p.asset}
-                                                            {p.issuer
-                                                                ? ` · ${p.issuer.slice(0, 4)}…${p.issuer.slice(-4)}`
-                                                                : ""}
-                                                        </Text>
-                                                    </View>
-                                                    <View style={{ alignItems: "flex-end" }}>
-                                                        <Text style={styles.positionValue}>
-                                                            ${fmtNum(p.currentValue, 2)}
-                                                        </Text>
-                                                        <Text
-                                                            style={[
-                                                                styles.positionMeta,
-                                                                { color: pnl >= 0 ? theme.mint : theme.rose },
-                                                            ]}
-                                                        >
-                                                            {fmtUSD(pnl, 2)}
-                                                        </Text>
-                                                    </View>
-                                                </View>
-                                                <View style={{ marginTop: 8 }}>
-                                                    <DetailLine
-                                                        label="Shares"
-                                                        value={fmtNum(p.shares, 4)}
-                                                        styles={styles}
-                                                    />
-                                                    <DetailLine
-                                                        label="Share Price"
-                                                        value={`$${fmtNum(p.currentPrice, 6)}`}
-                                                        styles={styles}
-                                                    />
-                                                    <DetailLine
-                                                        label="Cost Basis"
-                                                        value={`$${fmtNum(p.costBasis, 2)}`}
-                                                        styles={styles}
-                                                    />
-                                                    <DetailLine
-                                                        label="Deposited"
-                                                        value={`$${fmtNum(p.deposited, 2)}`}
-                                                        styles={styles}
-                                                    />
-                                                    <DetailLine
-                                                        label="Withdrawn"
-                                                        value={`$${fmtNum(p.withdrawn, 2)}`}
-                                                        styles={styles}
-                                                    />
-                                                    <DetailLine
-                                                        label="Realized"
-                                                        value={fmtUSD(real, 4)}
-                                                        color={real >= 0 ? theme.mint : theme.rose}
-                                                        styles={styles}
-                                                    />
-                                                    <DetailLine
-                                                        label="Unrealized"
-                                                        value={fmtUSD(unreal, 4)}
-                                                        color={unreal >= 0 ? theme.mint : theme.rose}
-                                                        styles={styles}
-                                                    />
-                                                </View>
-                                            </View>
-                                        );
-                                    })}
                                 </View>
                             )}
+
+                            {showCashFlow && (
+                                <AnalyticsRow
+                                    title="Cash Flow"
+                                    summary={metricsSummary}
+                                    icon="swap-horizontal-outline"
+                                    expanded={expandedSection === "metrics"}
+                                    onPress={() => toggleSection("metrics")}
+                                    styles={styles}
+                                    theme={theme}
+                                />
+                            )}
+                            {showCashFlow && expandedSection === "metrics" && (
+                                <View style={styles.expandedCard}>
+                                    {hasTradeFlow && (
+                                        <>
+                                            <Text style={styles.detailSectionLabel}>TRADE USDC FLOW</Text>
+                                            <View style={styles.metricCardsRow}>
+                                                <MetricCard
+                                                    theme={theme}
+                                                    label="SPENT"
+                                                    value={fmtMoney(data.usdcSpent)}
+                                                    styles={styles}
+                                                />
+                                                <MetricCard
+                                                    theme={theme}
+                                                    label="RECEIVED"
+                                                    value={fmtMoney(data.usdcReceived)}
+                                                    styles={styles}
+                                                />
+                                                <MetricCard
+                                                    theme={theme}
+                                                    label="NET FLOW"
+                                                    value={fmtMoney(data.netUSDCFlow, { sign: true })}
+                                                    color={signTone(data.netUSDCFlow)}
+                                                    styles={styles}
+                                                />
+                                            </View>
+                                        </>
+                                    )}
+                                    {hasDefiFlow(data) && (
+                                        <>
+                                            <Text
+                                                style={[
+                                                    styles.detailSectionLabel,
+                                                    hasTradeFlow && { marginTop: 16 },
+                                                ]}
+                                            >
+                                                DEFI FLOW
+                                            </Text>
+                                            <DefiFlowCards data={data} theme={theme} styles={styles} />
+                                        </>
+                                    )}
+                                </View>
+                            )}
+
+                            <TouchableOpacity
+                                style={[styles.secondaryAction, styles.shareButton]}
+                                activeOpacity={0.8}
+                                onPress={() => setBottomSheet("share")}
+                            >
+                                <Icon
+                                    name="share-social-outline"
+                                    size={19}
+                                    color={theme.purple}
+                                    type="ionicon"
+                                />
+                                <Text style={styles.secondaryActionText}>Share P&L</Text>
+                            </TouchableOpacity>
                         </>
                     )}
-
-                    <View style={styles.periodRow}>
-                        {TIMELINES.map((item) => {
-                            const active = selectedTimeline === item.value;
-                            return (
-                                <TouchableOpacity
-                                    key={item.value}
-                                    activeOpacity={0.8}
-                                    onPress={() => setSelectedTimeline(item.value)}
-                                    style={[styles.periodBtn, active && styles.periodBtnActive]}
-                                >
-                                    <Text
-                                        style={[
-                                            styles.periodText,
-                                            active && styles.periodTextActive,
-                                        ]}
-                                    >
-                                        {item.label}
-                                    </Text>
-                                </TouchableOpacity>
-                            );
-                        })}
-                        <TouchableOpacity
-                            style={[styles.secondaryAction, { height: 35 }]}
-                            activeOpacity={0.8}
-                            onPress={() => setBottomSheet("share")}
-                        >
-                            <Icon
-                                name="share-social-outline"
-                                size={19}
-                                color={theme.purple}
-                                type="ionicon"
-                            />
-                            <Text style={styles.secondaryActionText}>Share P&L</Text>
-                        </TouchableOpacity>
-                    </View>
                 </>
             )}
 
@@ -2195,7 +1607,7 @@ const PnlOverView = ({
                         totalPnlPercent={data.totalPnL}
                         totalPnlDollar={data.totalUnrealized}
                         winRate={data.winRate}
-                        trades={data.rawCount}
+                        trades={data.tradeCount ?? data.rawCount}
                         bestTrade={data.bestTrade?.pnl}
                         hideTotal={hideTotalPnL}
                     />
@@ -2349,38 +1761,152 @@ const createStyles = (theme) =>
             letterSpacing: -0.2,
         },
         freshnessTag: { color: theme.dim, fontSize: 11, marginTop: 3 },
-        periodRow: {
-            flexDirection: "row",
-            gap: 4,
-            justifyContent: "center",
-            alignItems: "center",
-        },
-        periodBtn: {
-            minWidth: 64,
-            height: 35,
-            paddingHorizontal: 8,
-            borderRadius: 9,
+        // Note: theme.border/dim can be 8-digit hex in light mode, so alpha is
+        // only ever appended to purple / warn / bg / card below.
+        chipRow: { flexDirection: "row", gap: 6, marginTop: 14, marginBottom: 4 },
+        chip: {
+            minWidth: 48,
+            height: 30,
+            paddingHorizontal: 12,
+            borderRadius: 15,
             alignItems: "center",
             justifyContent: "center",
-            borderWidth: 0.8,
-            borderColor: theme.border,
-            backgroundColor: `${theme.card}70`,
+            backgroundColor: theme.bg,
         },
-        periodBtnActive: {
-            backgroundColor: theme.purple,
-            borderColor: theme.purple,
-        },
-        periodText: { color: theme.dim, fontSize: 15, fontWeight: "700" },
-        periodTextActive: { color: "#fff" },
+        chipActive: { backgroundColor: theme.purple },
+        chipText: { color: theme.dim, fontSize: 13, fontWeight: "700" },
+        chipTextActive: { color: "#fff" },
         heroCard: {
             backgroundColor: theme.card,
             borderRadius: 16,
-            padding: 13,
-            marginBottom: 9,
-            marginTop: 9,
+            padding: 16,
+            marginBottom: 12,
+            marginTop: 10,
             borderWidth: 0.8,
             borderColor: theme.border,
         },
+        heroLabel: { color: theme.dim, fontSize: 12, fontWeight: "600" },
+        heroValue: {
+            color: theme.text,
+            fontSize: 34,
+            fontWeight: "800",
+            letterSpacing: -0.8,
+            marginTop: 2,
+        },
+        heroPnlRow: { flexDirection: "row", alignItems: "center", gap: 6, marginTop: 4 },
+        heroPnl: { fontSize: 16, fontWeight: "800", flexShrink: 1 },
+        heroPnlLarge: { fontSize: 28, fontWeight: "800", letterSpacing: -0.5, flexShrink: 1 },
+        heroPeriod: { color: theme.dim, fontSize: 12, fontWeight: "600" },
+        heroSplitRow: {
+            flexDirection: "row",
+            justifyContent: "space-between",
+            marginTop: 8,
+            paddingTop: 10,
+            borderTopWidth: 0.5,
+            borderTopColor: theme.border,
+        },
+        heroSplitText: { color: theme.dim, fontSize: 12, fontWeight: "600" },
+        heroSplitValue: { fontWeight: "800" },
+        emptyHero: { alignItems: "center", paddingTop: 18, paddingBottom: 6, gap: 6 },
+        emptyHeroTitle: { color: theme.text, fontSize: 15, fontWeight: "800" },
+        emptyHeroSub: { color: theme.dim, fontSize: 12 },
+        warnLine: {
+            flexDirection: "row",
+            alignItems: "center",
+            gap: 8,
+            paddingHorizontal: 12,
+            paddingVertical: 10,
+            marginBottom: 12,
+            borderRadius: 12,
+            backgroundColor: `${theme.warn}18`,
+        },
+        warnLineText: { flex: 1, color: theme.text, fontSize: 12, fontWeight: "600" },
+        sectionCard: {
+            backgroundColor: theme.card,
+            borderRadius: 16,
+            paddingHorizontal: 16,
+            paddingTop: 14,
+            paddingBottom: 6,
+            marginBottom: 12,
+            borderWidth: 0.8,
+            borderColor: theme.border,
+        },
+        sectionCardHeader: {
+            flexDirection: "row",
+            alignItems: "baseline",
+            justifyContent: "space-between",
+            gap: 10,
+            marginBottom: 4,
+        },
+        sectionCardTitle: { color: theme.text, fontSize: 15, fontWeight: "800" },
+        sectionCardMeta: { flexShrink: 1, color: theme.dim, fontSize: 11, fontWeight: "600" },
+        sectionFootnote: { color: theme.dim, fontSize: 11, paddingVertical: 8 },
+        tokenIcon: { width: 34, height: 34, borderRadius: 17, marginRight: 12 },
+        tokenIconFallback: {
+            backgroundColor: `${theme.purple}1F`,
+            alignItems: "center",
+            justifyContent: "center",
+        },
+        tokenIconLetter: { color: theme.purple, fontSize: 14, fontWeight: "800" },
+        holdingRow: {
+            flexDirection: "row",
+            alignItems: "center",
+            paddingVertical: 12,
+            borderBottomWidth: 0.5,
+            borderBottomColor: theme.border,
+        },
+        holdingRowLast: { borderBottomWidth: 0 },
+        holdingMain: { flex: 1, minWidth: 0, marginRight: 10 },
+        holdingTitleRow: { flexDirection: "row", alignItems: "center", gap: 6 },
+        holdingLabel: { flexShrink: 1, color: theme.text, fontSize: 14, fontWeight: "700" },
+        holdingSub: { color: theme.dim, fontSize: 11.5, marginTop: 3 },
+        holdingRight: { alignItems: "flex-end", maxWidth: "45%" },
+        holdingValue: { color: theme.text, fontSize: 14, fontWeight: "800" },
+        holdingPnl: { fontSize: 11.5, fontWeight: "700", marginTop: 3 },
+        earnTag: {
+            paddingHorizontal: 6,
+            paddingVertical: 2,
+            borderRadius: 6,
+            backgroundColor: `${theme.purple}22`,
+        },
+        earnTagText: { color: theme.purple, fontSize: 10, fontWeight: "800" },
+        closedToggle: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            paddingVertical: 10,
+            borderTopWidth: 0.5,
+            borderTopColor: theme.border,
+        },
+        closedToggleText: { color: theme.dim, fontSize: 12, fontWeight: "700" },
+        closedRow: {
+            flexDirection: "row",
+            alignItems: "center",
+            paddingVertical: 10,
+            paddingLeft: 4,
+        },
+        closedLabel: { flexShrink: 1, color: theme.dim, fontSize: 13, fontWeight: "700" },
+        debtRow: {
+            flexDirection: "row",
+            justifyContent: "space-between",
+            alignItems: "center",
+            paddingVertical: 6,
+        },
+        debtLabel: { color: theme.dim, fontSize: 13, fontWeight: "600" },
+        debtValue: { fontSize: 14, fontWeight: "800" },
+        debtSubRow: { flexDirection: "row", justifyContent: "space-between", paddingLeft: 8 },
+        debtSubLabel: { color: theme.dim, fontSize: 11, paddingBottom: 4 },
+        debtNetRow: {
+            marginTop: 4,
+            paddingTop: 10,
+            paddingBottom: 10,
+            borderTopWidth: 0.5,
+            borderTopColor: theme.border,
+        },
+        debtNetLabel: { color: theme.text, fontSize: 14, fontWeight: "800" },
+        debtNetValue: { fontSize: 16, fontWeight: "900" },
+        linkText: { color: theme.purple, fontSize: 12, fontWeight: "700", marginTop: 8 },
+        shareButton: { flex: 0, marginTop: 4 },
         metricCardsRow: { flexDirection: "row", gap: 7 },
         metricCard: {
             flex: 1,
@@ -2407,12 +1933,25 @@ const createStyles = (theme) =>
         },
         metricCardValue: { color: theme.text, fontSize: 12.5, fontWeight: "900" },
         metricCardValueLarge: { fontSize: 24, letterSpacing: -0.5 },
-        chartWrap: { marginTop: 1, alignItems: "flex-start" },
-        previewText: {
-            color: theme.purple,
-            fontSize: 8,
-            fontWeight: "900",
-            letterSpacing: 0.5,
+        chartWrap: { marginTop: 6, alignItems: "flex-start" },
+        chartNote: { color: theme.dim, fontSize: 10.5, marginTop: 8 },
+        chartToggle: {
+            flexDirection: "row",
+            alignSelf: "flex-start",
+            marginBottom: 6,
+            padding: 2,
+            borderRadius: 8,
+            backgroundColor: `${theme.border}55`,
+        },
+        chartToggleBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
+        chartToggleBtnActive: { backgroundColor: `${theme.purple}33` },
+        chartToggleText: { color: theme.dim, fontSize: 11, fontWeight: "700" },
+        chartToggleTextActive: { color: theme.text },
+        vaultDetails: {
+            paddingLeft: 46,
+            paddingBottom: 8,
+            borderBottomWidth: 0.5,
+            borderBottomColor: theme.border,
         },
         loadingWrap: { alignItems: "center", paddingVertical: 24, gap: 10 },
         loadingText: { color: theme.dim, fontSize: 12 },
