@@ -1,94 +1,141 @@
 import React, {useState} from 'react';
 import {View, Text} from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import {Screen, Header, Card, Button, TokenIcon, InfoRow, Badge} from '../components/ui';
-import AmountInput from '../components/AmountInput';
+import {Screen, Header, Button} from '../components/ui';
+import {BigAmount, QuickChips, Row} from '../components/AmountEntry';
 import {getVault, useVaultStore} from '../store';
-import {useVaultColors, makeStyles, spacing, font} from '../theme';
-import {fmt} from '../utils';
+import {buildDeposit, parseUnits, humanError} from '../service';
+import useQuote from '../useQuote';
+import {useVaultColors, makeStyles, spacing, radius} from '../theme';
+import {fmt, usd, apyText} from '../utils';
 
+// Real estimate from the live APY. Tiny amounts show "< 0.0001" instead of "+0.0000".
+const earnText = (n, symbol) =>
+  n <= 0 ? `0 ${symbol}` : n < 0.0001 ? `< 0.0001 ${symbol}` : `+${fmt(n, n < 1 ? 4 : 2)} ${symbol}`;
+
+// One screen for the whole deposit: amount, what you earn, confirm.
+// The transaction is built in the background while typing, so there is no separate review step.
 export default function EarnDepositScreen({navigation, route}) {
   const colors = useVaultColors();
   const styles = useStyles();
   const vault = getVault(route && route.params ? route.params.vaultId : undefined);
-  const {wallet, status} = useVaultStore();
+  const {wallet, status, address} = useVaultStore();
   const balance = wallet[vault.id] || 0;
   const [amount, setAmount] = useState('');
   const num = parseFloat(amount) || 0;
-  const dec = balance < 10 ? 4 : 2;
+  const dec = balance < 10 || num < 10 ? 4 : 2;
 
-  let error = null;
-  if (num > balance + 1e-9) error = balance > 0 ? 'Insufficient balance' : `No ${vault.symbol} in your Stellar wallet`;
+  let inputError = null;
+  if (!address) inputError = 'Stellar wallet required';
+  else if (num > balance + 1e-9) inputError = balance > 0 ? 'More than your wallet balance' : `No ${vault.symbol} in your wallet`;
 
-  const yearly = (num * vault.apy) / 100;
+  const valid = num > 0 && !inputError;
+  const {quote, error, loading} = useQuote(valid ? `${vault.id}|${address}|${amount}` : null, () =>
+    buildDeposit(vault.config, address, parseUnits(amount)),
+  );
+  const quoteError = error ? humanError(error, 'deposit', vault.symbol) : null;
+  const apyKnown = vault.apyLive && vault.apy > 0;
+
+  const onDeposit = () =>
+    navigation.push('TransactionStatus', {mode: 'deposit', vaultId: vault.id, amount, prebuilt: quote});
 
   return (
     <Screen
       keyboard
       header={
         <Header
-          title={`Earn ${vault.symbol}`}
+          title={`Deposit ${vault.symbol}`}
           onBack={() => navigation.goBack()}
           rightIcon="information-circle-outline"
           onRightPress={() => navigation.navigate('EarnDetail', {vaultId: vault.id})}
         />
       }
       footer={
-        <Button
-          label="Continue"
-          disabled={!num || !!error}
-          onPress={() => navigation.navigate('ReviewDeposit', {vaultId: vault.id, amount})}
-        />
+        <>
+          <Text style={styles.note}>Rate changes with the market. Withdraw anytime.</Text>
+          <Button
+            label={valid ? `Deposit ${fmt(num, dec)} ${vault.symbol}` : 'Enter an amount'}
+            icon={valid ? 'lock-closed-outline' : undefined}
+            disabled={!valid || !!quoteError}
+            onPress={onDeposit}
+          />
+        </>
       }>
-      <Card style={styles.vaultCard}>
-        <TokenIcon symbol={vault.symbol} name={vault.name} />
-        <View style={styles.mid}>
-          <Text style={styles.title}>{vault.name}</Text>
-          <Text style={styles.sub}>{vault.strategy}</Text>
+      <View style={styles.center}>
+        <View style={styles.apyPill}>
+          <Ionicons name="trending-up" size={14} color={colors.success} />
+          <Text style={styles.apyPillText}>{apyText(vault)} APY · no lock-in</Text>
         </View>
-        <View style={styles.right}>
-          <Text style={styles.apy}>{vault.apy.toFixed(2)}%</Text>
-          <Badge label={vault.poolLabel} tone="primary" style={styles.mt4} />
-        </View>
-      </Card>
+      </View>
 
-      <View style={styles.mt12}>
-        <AmountInput
-          value={amount}
-          onChange={setAmount}
-          max={balance}
-          symbol={vault.symbol}
-          balanceLabel={status === 'loading' ? 'Loading' : 'Wallet'}
-          error={error}
-          decimals={dec}
+      <BigAmount
+        label="You deposit"
+        value={amount}
+        onChange={setAmount}
+        symbol={vault.symbol}
+        error={inputError && (num > 0 || !address) ? inputError : null}
+        sub={vault.price != null ? `≈ ${usd(num * vault.price)}` : null}
+      />
+
+      <QuickChips max={balance} value={amount} onChange={setAmount} />
+
+      <View style={styles.balance}>
+        <Text style={styles.balanceLabel}>Wallet balance</Text>
+        <Text style={styles.balanceValue}>
+          {status === 'loading' ? '…' : `${fmt(balance, 4)} ${vault.symbol}`}
+        </Text>
+      </View>
+
+      <View style={styles.card}>
+        <Row
+          label="You earn per month"
+          strong
+          valueStyle={{color: valid && apyKnown ? colors.success : colors.textMuted}}
+          value={!apyKnown ? '—' : valid ? earnText((num * vault.apy) / 100 / 12, vault.symbol) : 'Enter an amount'}
+        />
+        <View style={styles.divider} />
+        <Row label="Per year" value={!apyKnown || !valid ? '—' : earnText((num * vault.apy) / 100, vault.symbol)} />
+        <Row
+          label="Network fee"
+          value={quote ? `~${quote.feeXlm.toFixed(5)} XLM` : loading ? 'Checking…' : 'Paid in XLM'}
         />
       </View>
 
-      <Card style={styles.mt12}>
-        <View style={styles.estHead}>
-          <Ionicons name="sparkles-outline" size={15} color={colors.accentText} />
-          <Text style={styles.estTitle}>Estimated earnings</Text>
+      {quoteError ? (
+        <View style={styles.errorBox}>
+          <Ionicons name="alert-circle" size={16} color={colors.danger} />
+          <Text style={styles.errorText}>{quoteError}</Text>
         </View>
-        <InfoRow label="Daily" value={`+${fmt(yearly / 365, dec)} ${vault.symbol}`} valueColor={num ? colors.success : undefined} />
-        <InfoRow label="Monthly" value={`+${fmt(yearly / 12, dec)} ${vault.symbol}`} valueColor={num ? colors.success : undefined} />
-        <InfoRow label="Yearly" value={`+${fmt(yearly, dec)} ${vault.symbol}`} valueColor={num ? colors.success : undefined} />
-        <InfoRow label="Current APY" value={`${vault.apy.toFixed(2)}%`} />
-        <Text style={styles.note}>APY is variable and may change based on market conditions.</Text>
-      </Card>
+      ) : null}
     </Screen>
   );
 }
 
 const useStyles = makeStyles(colors => ({
-  vaultCard: {flexDirection: 'row', alignItems: 'center', marginTop: spacing.sm},
-  mid: {flex: 1, marginHorizontal: spacing.md},
-  right: {alignItems: 'flex-end'},
-  title: {color: colors.text, fontSize: font.md, fontWeight: '600'},
-  sub: {color: colors.textMuted, fontSize: font.xs, marginTop: 2},
-  apy: {color: colors.success, fontSize: font.md, fontWeight: '700'},
-  mt4: {marginTop: 4},
-  mt12: {marginTop: spacing.md},
-  estHead: {flexDirection: 'row', alignItems: 'center', marginBottom: 4},
-  estTitle: {color: colors.text, fontSize: font.sm, fontWeight: '600', marginLeft: 6},
-  note: {color: colors.textMuted, fontSize: font.xs, marginTop: spacing.sm},
+  center: {alignItems: 'center', marginTop: spacing.sm},
+  apyPill: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    paddingHorizontal: 12,
+    paddingVertical: 7,
+    borderRadius: radius.pill,
+    backgroundColor: colors.successSoft,
+  },
+  apyPillText: {color: colors.success, fontSize: 13, fontWeight: '600', marginLeft: 6},
+  balance: {flexDirection: 'row', justifyContent: 'space-between', marginTop: 14, paddingHorizontal: 7},
+  balanceLabel: {color: colors.textSecondary, fontSize: 13, fontWeight: '500'},
+  balanceValue: {color: colors.text, fontSize: 13, fontWeight: '600'},
+  // Perps card: 16 radius, 16 padding, cardBg, no border
+  card: {marginTop: 14, paddingHorizontal: 16, paddingVertical: 10, borderRadius: 16, backgroundColor: colors.surface},
+  divider: {height: 1, backgroundColor: colors.border, marginVertical: 4},
+  errorBox: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    marginTop: spacing.md,
+    padding: spacing.md,
+    borderRadius: 12,
+    backgroundColor: colors.dangerSoft,
+  },
+  errorText: {color: colors.danger, fontSize: 13, marginLeft: 6, flex: 1},
+  note: {color: colors.textMuted, fontSize: 12, textAlign: 'center', marginBottom: 10},
 }));

@@ -38,6 +38,7 @@ import { colors } from "../Screens/ThemeColorsConfig";
 import { PERPS_ENABLED } from "../perps/config";
 import { usePerpsAvailability } from "../perps/usePerpsAvailability";
 import HomeBanner, { PerpsBanner } from "../perps/components/HomeBanner";
+import SplitFlapText from "./reusables/SplitFlapText";
 
 if (
   Platform.OS === "android" &&
@@ -399,13 +400,15 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
                   />
                 </View>
 
-                <Text
+                <SplitFlapText
                   style={[styles.walletBalText, { color: themeColors.text }]}
-                >
-                  {state && state.isTotalInUSDVisible
-                    ? `$${state && state.totalInUSD === undefined ? "0.00" : state.totalInUSD}`
-                    : "$ X.XX"}
-                </Text>
+                  tileColor={themeColors.card}
+                  text={
+                    state && state.isTotalInUSDVisible
+                      ? `$${state && state.totalInUSD === undefined ? "0.00" : state.totalInUSD}`
+                      : "$X.XX"
+                  }
+                />
 
                 {hasChangeData && (
                   <View style={styles.changeRow}>

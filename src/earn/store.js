@@ -3,8 +3,34 @@ import {useSelector} from 'react-redux';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import {getEarnEnvironment} from './config';
 import {fetchVaultMetrics, fetchUserPosition, fetchWalletBalance, getActivity, toNumber} from './service';
+import {getTokenPrice} from '../Dashboard/exchange/crypto-exchange-front-end-main/src/utils/UsdPriceHandler';
 
 const REFRESH_MS = 20000;
+
+// Live USD price per asset (CoinGecko, CoinCap fallback). null when unknown: never a hardcoded rate.
+const PRICE_IDS = {USDC: 'usd-coin', EURC: 'euro-coin', XLM: 'stellar'};
+const lastPrice = new Map();
+async function fetchUsdPrice(cfg) {
+  const code = String(cfg.underlyingAsset.code || cfg.underlyingAsset.symbol || '').toUpperCase();
+  try {
+    // The price helper can wait out a rate limit: never let that hold up the vault data.
+    const p = Number(
+      await Promise.race([
+        getTokenPrice(PRICE_IDS[code] || code),
+        new Promise(resolve => setTimeout(() => resolve(null), 5000)),
+      ]),
+    );
+    if (p > 0) {
+      lastPrice.set(code, p);
+      return p;
+    }
+  } catch (e) {
+    console.warn('[Earn] price failed', code, e && e.message);
+  }
+  return lastPrice.get(code) || null;
+}
+
+const num = v => (v == null ? null : toNumber(v));
 
 const LEGACY_PREFIXES = ['earn_activity_', 'earn_principal_', 'earn_since_', 'earn_hist_'];
 AsyncStorage.getAllKeys()
@@ -14,26 +40,30 @@ AsyncStorage.getAllKeys()
   })
   .catch(() => {});
 
-function toUiVault(cfg, m) {
-  const price = cfg.underlyingAsset.oraclePriceUsd;
+function toUiVault(cfg, m, price = null) {
   // Live Blend supply APY only, no hardcoded fallback (0 until the rate model loads).
   const apy = m && m.realizedApyPercent > 0 ? m.realizedApyPercent : 0;
   const vaultYield = m && m.totalAssets > m.totalShares ? m.totalAssets - m.totalShares : 0n;
+  const symbol = cfg.underlyingAsset.symbol || cfg.underlyingAsset.code || '';
+  // Mainnet configs name the share token `symbol`, testnet uses `shareSymbol`: accept both so the UI never shows "undefined".
+  const shareSymbol = cfg.shareSymbol || cfg.symbol || `sx${symbol}`;
+  const strategyName = cfg.strategyName || 'Yield strategy';
+  const protocol = cfg.underlyingProtocol || 'Blend Protocol';
   return {
     id: cfg.id,
     config: cfg,
-    symbol: cfg.underlyingAsset.symbol,
-    shareSymbol: cfg.shareSymbol,
-    name: cfg.name,
-    description: cfg.description,
-    poolLabel: cfg.poolLabel,
-    strategyName: cfg.strategyName,
-    protocol: cfg.underlyingProtocol,
-    strategy: `${cfg.strategyName} · ${cfg.underlyingProtocol}`,
+    symbol,
+    shareSymbol,
+    name: cfg.name || `${symbol} Vault`,
+    description: cfg.description || '',
+    poolLabel: cfg.poolLabel || protocol,
+    strategyName,
+    protocol,
+    strategy: `${strategyName} · ${protocol}`,
     apy,
     apyLive: !!(m && m.rateModel),
     vaultYield: toNumber(vaultYield),
-    tvl: m ? toNumber(m.totalAssets) * price : 0,
+    tvl: m && price != null ? toNumber(m.totalAssets) * price : null,
     tvlUnits: m ? toNumber(m.totalAssets) : 0,
     idle: m ? toNumber(m.idleAmount) : 0,
     invested: m ? toNumber(m.investedAmount) : 0,
@@ -90,6 +120,7 @@ export function refresh(address = state.address) {
       const results = await Promise.all(
         env.vaults.map(async cfg => {
           let metrics = null;
+          const pricePromise = fetchUsdPrice(cfg);
           try {
             metrics = await fetchVaultMetrics(cfg);
           } catch (e) {
@@ -105,7 +136,8 @@ export function refresh(address = state.address) {
           } else if (address) {
             balance = await fetchWalletBalance(cfg, address);
           }
-          return {cfg, metrics, position, balance};
+          const price = await pricePromise;
+          return {cfg, metrics, position, balance, price};
         }),
       );
       const activity = await getActivity(address);
@@ -115,14 +147,15 @@ export function refresh(address = state.address) {
       setState({
         status: env.vaults.length && !anyLive ? 'error' : 'ready',
         error: env.vaults.length && !anyLive ? 'Could not reach the vault contracts.' : null,
-        vaults: results.map(r => toUiVault(r.cfg, r.metrics)),
+        vaults: results.map(r => toUiVault(r.cfg, r.metrics, r.price)),
         positions: results
           .filter(r => r.position && r.position.shares > 0n)
           .map(r => ({
             id: r.cfg.id,
             vaultId: r.cfg.id,
-            principal: toNumber(r.position.principal),
-            earnings: toNumber(r.position.accrued),
+            // null = on-chain history unavailable; the UI shows "—" instead of a guess.
+            principal: num(r.position.principal),
+            earnings: num(r.position.accrued),
             value: toNumber(r.position.underlying),
             shares: toNumber(r.position.shares),
             poolSharePercent: r.position.poolSharePercent,

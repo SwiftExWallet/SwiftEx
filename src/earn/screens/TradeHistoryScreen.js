@@ -30,7 +30,7 @@ export default function TradeHistoryScreen({navigation}) {
         <EmptyState
           icon="receipt-outline"
           title="No activity yet"
-          message="Deposits and withdrawals you make from this device will appear here."
+          message="Your Earn deposits and withdrawals on Stellar will appear here."
         />
       ) : (
         <Card style={styles.list}>

@@ -20,6 +20,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resolveStellarKey } from '../utilities/stellarKeyMap';
 import InfoComponent from './exchange/crypto-exchange-front-end-main/src/components/InfoComponent';
 import { useAssetManager } from '../utilities/TokenManageHook';
+import SplitFlapText from './reusables/SplitFlapText';
 
 const COLLAPSED_ASSET_COUNT = 2;
 
@@ -328,12 +329,14 @@ function InvestmentChart() {
 
             <View style={styles.rightSection}>
               <View style={styles.balanceSection}>
-                <Text style={[styles.balanceAmount, { color: theme.headingTx }]}>
-                  {state && state.isTotalInUSDVisible ? balanceValue.toFixed(3) : "X.XXX"}
-                </Text>
-                <Text style={[styles.balanceUsd, { color: theme.inactiveTx }]}>
-                  {state && state.isTotalInUSDVisible ? "$" + balanceUSD : "$X.XX"}
-                </Text>
+                <SplitFlapText
+                  style={[styles.balanceAmount, { color: theme.headingTx }]}
+                  text={state && state.isTotalInUSDVisible ? balanceValue.toFixed(3) : "X.XXX"}
+                />
+                <SplitFlapText
+                  style={[styles.balanceUsd, { color: theme.inactiveTx }]}
+                  text={state && state.isTotalInUSDVisible ? "$" + balanceUSD : "$X.XX"}
+                />
               </View>
               <Icon
                 name="chevron-right"

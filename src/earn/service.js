@@ -374,12 +374,13 @@ export async function fetchUserPosition(vault, address, metrics) {
   const underlying = convertToAssets(shares, metrics.totalAssets, metrics.totalShares);
 
   const chain = await getPrincipalFromChain(vault.id, address);
+  // principal stays null when the on-chain history could not be read: earnings are then unknown,
+  // not guessed (shares are not 1:1 with the deposited asset once the share price moves).
   let principal = chain.principal;
-  if (principal == null) principal = shares > 0n ? shares : 0n;
   if (shares === 0n) principal = 0n;
 
-  let accrued = 0n;
-  if (underlying > principal && principal > 0n) accrued = underlying - principal;
+  let accrued = principal == null ? null : 0n;
+  if (principal != null && underlying > principal && principal > 0n) accrued = underlying - principal;
 
   const since = shares > 0n ? chain.since : null;
 
@@ -554,11 +555,11 @@ export async function waitForTx(hash, maxAttempts = 30) {
   throw new Error('Confirmation timed out. Check the transaction on Stellar Expert.');
 }
 
-export function humanError(err, mode) {
+export function humanError(err, mode, symbol = 'USDC') {
   const raw = (err && err.message) || String(err);
   if (/cancel|reject|denied|USER_CANCEL|authentication/i.test(raw)) return 'Transaction was cancelled.';
-  if (mode === 'deposit' && (/#13\b/.test(raw) || /balance/i.test(raw))) return 'Insufficient USDC balance in your wallet.';
-  if (/trustline/i.test(raw)) return 'Add a USDC trustline to your wallet first.';
+  if (mode === 'deposit' && (/#13\b/.test(raw) || /balance/i.test(raw))) return `Not enough ${symbol} in your wallet.`;
+  if (/trustline/i.test(raw)) return `Add ${symbol} to your Stellar wallet first.`;
   if (/liquidity/i.test(raw)) return 'Pool liquidity is constrained right now. Try a smaller amount.';
   return raw;
 }

@@ -1,66 +1,9 @@
 import React from 'react';
 import {View, Text, StyleSheet} from 'react-native';
 import Ionicons from 'react-native-vector-icons/Ionicons';
-import {Card, TokenIcon, Badge, IconCircle} from './ui';
+import {Badge, IconCircle} from './ui';
 import {useVaultColors, makeStyles, spacing, font} from '../theme';
-import {fmt, compactUsd, signed, pct} from '../utils';
-
-export function VaultRow({vault, onPress, style}) {
-  const styles = useStyles();
-  return (
-    <Card onPress={onPress} style={[styles.row, style]}>
-      <TokenIcon symbol={vault.symbol} name={vault.name} />
-      <View style={styles.mid}>
-        <Text style={styles.title} numberOfLines={1}>
-          {vault.name}
-        </Text>
-        <Text style={styles.sub} numberOfLines={1}>
-          TVL {compactUsd(vault.tvl)} · {vault.protocol}
-        </Text>
-      </View>
-      <View style={styles.right}>
-        <Text style={styles.apy}>{vault.apy.toFixed(2)}%</Text>
-        <Badge label={vault.poolLabel} tone="primary" style={styles.mt4} />
-      </View>
-    </Card>
-  );
-}
-
-export function PositionRow({position, vault, onPress, style}) {
-  const colors = useVaultColors();
-  const styles = useStyles();
-  const value = position.value;
-  const p = position.principal ? (position.earnings / position.principal) * 100 : 0;
-  return (
-    <Card onPress={onPress} style={[styles.posCard, style]}>
-      <View style={styles.rowInner}>
-        <TokenIcon symbol={vault.symbol} name={vault.name} />
-        <View style={styles.mid}>
-          <Text style={styles.title}>{vault.symbol}</Text>
-          <Text style={styles.sub}>{vault.name}</Text>
-        </View>
-        <Badge label="Active" tone="green" icon="ellipse" />
-      </View>
-      <View style={styles.statsRow}>
-        <Stat label="Value" value={`${fmt(value)} ${vault.symbol}`} />
-        <Stat label="APY" value={`${vault.apy.toFixed(2)}%`} color={colors.success} />
-        <Stat label="Earned" value={`${signed(position.earnings)} (${pct(p, 1)})`} color={colors.success} />
-      </View>
-    </Card>
-  );
-}
-
-const Stat = ({label, value, color}) => {
-  const styles = useStyles();
-  return (
-    <View style={styles.stat}>
-      <Text style={styles.statLabel}>{label}</Text>
-      <Text style={[styles.statValue, color && {color}]} numberOfLines={1}>
-        {value}
-      </Text>
-    </View>
-  );
-};
+import {fmt} from '../utils';
 
 const getAct = colors => ({
   deposit: {icon: 'arrow-down', color: colors.success, bg: colors.successSoft, label: 'Deposit'},

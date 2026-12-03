@@ -1,10 +1,10 @@
 // RWA (tokenized stocks / ETFs / gold / treasuries) — feature switch and fixed settings.
 // When RWA_ENABLED is false the app must look and behave exactly as before (no entry point, no screens).
 // Dev builds only until legal review.
-export const RWA_ENABLED = __DEV__;
+export const RWA_ENABLED = true;
 
 // Real buy/sell (existing guarded 1inch Fusion flow). Dev builds only, like the whole RWA section.
-export const RWA_TRADING_ENABLED = __DEV__;
+export const RWA_TRADING_ENABLED = true;
 
 // ---- Regions (ISO 3166-1 alpha-2, from AppStatusChecks.countryCode) ----
 // Fail closed: unknown country => RWA hidden.

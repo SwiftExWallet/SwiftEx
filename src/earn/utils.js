@@ -21,14 +21,19 @@ export function compactUsd(n) {
   return usd(n);
 }
 
-export const floor2 = n => Math.floor((Number(n) || 0) * 100) / 100;
+// APY is 0 until the live rate model loads: show a dash instead of a misleading "0.00%".
+export const apyText = v => (v && v.apyLive && v.apy > 0 ? `${v.apy.toFixed(2)}%` : '—');
 
-const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-
-export function today() {
-  const d = new Date();
-  return `${d.getDate()} ${MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+// Small token amounts: "+0.0003", "< 0.0001" (never "+0.0000"), "0" when nothing.
+export function tiny(n, d = 4) {
+  const v = Number(n) || 0;
+  const min = Math.pow(10, -d);
+  if (v <= 0) return '0';
+  if (v < min) return `< ${min.toFixed(d)}`;
+  return `+${fmt(v, v < 1 ? d : 2)}`;
 }
+
+export const floor2 = n => Math.floor((Number(n) || 0) * 100) / 100;
 
 export function nowTime(offsetSec = 0) {
   const d = new Date(Date.now() + offsetSec * 1000);
@@ -38,13 +43,6 @@ export function nowTime(offsetSec = 0) {
 }
 
 export const shortHash = h => (h && h.length > 12 ? `${h.slice(0, 6)}…${h.slice(-4)}` : h);
-
-export function randomHash() {
-  const c = '0123456789abcdef';
-  let s = '0x';
-  for (let i = 0; i < 64; i++) s += c[Math.floor(Math.random() * 16)];
-  return s;
-}
 
 export function hexToRgba(hex, alpha) {
   if (!hex || hex[0] !== '#') return hex;

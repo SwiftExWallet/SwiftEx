@@ -156,7 +156,7 @@ export function Button({label, onPress, variant = 'primary', icon, disabled, loa
   const styles = useStyles();
   const VARIANTS = getVariants(colors);
   const v = VARIANTS[variant] || VARIANTS.primary;
-  const h = size === 'sm' ? 34 : size === 'md' ? 44 : 52;
+  const h = size === 'sm' ? 34 : size === 'md' ? 44 : 48;
   return (
     <TouchableOpacity
       activeOpacity={0.85}
@@ -383,9 +383,9 @@ export const useStyles = makeStyles(colors => ({
   flexPad: {flex: 1, marginHorizontal: spacing.md},
   mt8: {marginTop: 8},
   center: {alignItems: 'center', justifyContent: 'center'},
-  content: {paddingHorizontal: spacing.lg, paddingBottom: spacing.xxl},
+  content: {paddingHorizontal: 12, paddingBottom: spacing.xxl},
   footer: {
-    paddingHorizontal: spacing.lg,
+    paddingHorizontal: 12,
     paddingTop: spacing.md,
     paddingBottom: spacing.lg,
     backgroundColor: colors.bg,
@@ -399,15 +399,13 @@ export const useStyles = makeStyles(colors => ({
   },
   headerSide: {width: 48, justifyContent: 'center'},
   headerRight: {alignItems: 'flex-end'},
-  headerTitle: {flex: 1, textAlign: 'center', color: colors.text, fontSize: font.lg, fontWeight: '600'},
+  headerTitle: {flex: 1, textAlign: 'center', color: colors.text, fontSize: 18, fontWeight: '700'},
   iconBtn: {width: 36, height: 36, alignItems: 'center', justifyContent: 'center'},
 
   card: {
     backgroundColor: colors.surface,
-    borderRadius: radius.lg,
-    padding: spacing.lg,
-    borderWidth: StyleSheet.hairlineWidth,
-    borderColor: colors.border,
+    borderRadius: 16,
+    padding: 16,
   },
   divider: {height: StyleSheet.hairlineWidth, backgroundColor: colors.border, marginVertical: spacing.md},
 
