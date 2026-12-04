@@ -37,8 +37,10 @@ import { removePerpsAlertsDevice, snapshotAccountFrom } from "../alerts/alertsCl
 import { displayLiqPrice } from "../utils/liqMath";
 import { useAppLocked } from "../../utils/appLock";
 import { usePerpsAccount } from "../hooks/usePerpsAccount";
-import { useDepositTracker, onPerpsBalance, clearDeposit, watchCredit, mayBeCredited } from "../storage/depositTracker";
-import { useWithdrawTracker, watchWithdraw, clearWithdraw } from "../storage/withdrawTracker";
+import { useDepositTracker, onPerpsBalance, clearDeposit } from "../storage/depositTracker";
+import { useWithdrawTracker, clearWithdraw } from "../storage/withdrawTracker";
+import { fundsWatcher } from "../funds/fundsService";
+import { onFundsSheetRequest, takeFundsSheetRequest } from "../funds/fundsNotifyRoute";
 import { chainById, displayName } from "../api/asterAssets";
 import { cancelOrder, placeOrder, fetchMultiAssetsMode } from "../api/asterTrade";
 import { buildCloseOrder } from "../utils/orderMath";
@@ -127,10 +129,11 @@ const PerpsHome = () => {
   useEffect(() => {
     if (deposit.active) onPerpsBalance(agentState.user, perpsBalance);
   }, [deposit.active, agentState.user, perpsBalance]);
-  // Credited while the sheet was closed: say so once and clear the record.
+  // Credited while the sheet was closed: say so once and clear the record (only with this tab on
+  // screen: the credit can now be detected on any screen, where the app-wide notice tells the user).
   const depositCredited = !!deposit.record && !!deposit.record.creditedAt;
   useEffect(() => {
-    if (depositCredited && sheet !== "deposit") {
+    if (depositCredited && sheet !== "deposit" && isFocused) {
       showInfo(
         "success",
         "Deposit credited",
@@ -140,23 +143,22 @@ const PerpsHome = () => {
       accountState.refresh("deposit");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [depositCredited, sheet]);
-  // Aster deposit-history check for the credit (any asset): only while this tab is open + app in front.
-  const depositWaiting = deposit.active && mayBeCredited(deposit.record) && !deposit.record.interrupted;
+  }, [depositCredited, sheet, isFocused]);
+  // Aster deposit-history check for the credit and the withdrawal tracking (Aster history + on-chain
+  // receipt) run app-wide in perps/funds (one poller, any screen, app in front). This screen hands
+  // over its trading key and says when it is on screen (it shows the results itself then).
   useEffect(() => {
-    if (!isFocused || !depositWaiting || !agentState.agent) return undefined;
-    return watchCredit(agentState.agent, agentState.user);
-  }, [isFocused, depositWaiting, agentState.agent, agentState.user]);
+    if (agentState.agent && agentState.user) fundsWatcher.setAgent(agentState.agent, agentState.user);
+  }, [agentState.agent, agentState.user]);
+  useEffect(() => {
+    fundsWatcher.setViewing(isFocused);
+    return () => fundsWatcher.setViewing(false);
+  }, [isFocused]);
 
-  // Withdrawal tracking (Aster history + on-chain receipt), same rules.
   const withdraw = useWithdrawTracker();
-  useEffect(() => {
-    if (!isFocused || !withdraw.active || !agentState.agent) return undefined;
-    return watchWithdraw(agentState.agent, agentState.user);
-  }, [isFocused, withdraw.active, agentState.agent, agentState.user]);
   const withdrawReceived = !!withdraw.record && !!withdraw.record.receivedAt;
   useEffect(() => {
-    if (withdrawReceived && sheet !== "withdraw") {
+    if (withdrawReceived && sheet !== "withdraw" && isFocused) {
       const r = withdraw.record;
       showInfo(
         "success",
@@ -166,7 +168,7 @@ const PerpsHome = () => {
       clearWithdraw();
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [withdrawReceived, sheet]);
+  }, [withdrawReceived, sheet, isFocused]);
 
   // Account margin mode (Multi-Assets on/off) for the deposit sheet. Switching always asks first.
   const [multiAssets, setMultiAssets] = useState(null);
@@ -364,6 +366,16 @@ const PerpsHome = () => {
     if (target) whenModalsClear(() => setMarginKey(positionKey(target)));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [alertAction, isFocused, tradingEnabled, appLocked, accountState.updatedAt]);
+
+  // Tapped failed / "status unknown" deposit or withdrawal notice: open that sheet (status card),
+  // never over the PIN lock.
+  const [fundsReqAt, setFundsReqAt] = useState(0);
+  useEffect(() => onFundsSheetRequest((r) => setFundsReqAt(r ? r.at : 0)), []);
+  useEffect(() => {
+    if (!fundsReqAt || !isFocused || appLocked) return;
+    const r = takeFundsSheetRequest();
+    if (r) whenModalsClear(() => setSheet(r.kind));
+  }, [fundsReqAt, isFocused, appLocked]);
 
   // Tab badge: number of open positions (shared account poller; no extra requests).
   const positionCount = tradingEnabled ? positions.length : 0;
