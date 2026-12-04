@@ -70,7 +70,7 @@ const RwaAsset = () => {
   const [holding, setHolding] = useState(undefined); // undefined = loading, null = error, { [chain]: "amount" }
   const [mult, setMult] = useState(null);
   const [xs, setXs] = useState(null);
-  const [about, setAbout] = useState(false);
+  const [about, setAbout] = useState(true); // About details open by default (tap to collapse)
 
   useEffect(() => {
     if (checked && !allowed) navigation.goBack();
