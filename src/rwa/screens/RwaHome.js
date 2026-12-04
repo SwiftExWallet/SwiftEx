@@ -104,7 +104,7 @@ const RwaHome = () => {
     if (xs.length) loadXStatuses(xs).then(() => setTick((t) => t + 1));
   }).current;
 
-  const { orders } = useOrderTracker(evm, focused && attest === true);
+  const { orders } = useOrderTracker(evm, focused && attest === true, { all: true });
   // Only orders still in progress are shown here (finished ones show in the trade's success sheet).
   const openOrders = useMemo(() => orders.filter((o) => !isFinal(o.stage) && (!o.expiresAt || Date.now() <= o.expiresAt)).slice(0, 2), [orders]);
   const filledCount = orders.filter((o) => o.stage === "filled").length;
