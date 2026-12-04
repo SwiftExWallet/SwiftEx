@@ -21,6 +21,7 @@ import * as StellarSdk from '@stellar/stellar-sdk/axios';
 import Icon from '../../../../../icon';
 import Snackbar from 'react-native-snackbar';
 import { GetStellarAvilabelBalance, GetStellarUSDCAvilabelBalance } from '../../../../../utilities/StellarUtils';
+import { swiftexSwapMemo } from '../../../../../utilities/swiftexTracking';
 import {
   widthPercentageToDP as wp,
   heightPercentageToDP as hp,
@@ -176,6 +177,7 @@ const Offers_manages = () => {
       const transaction = new StellarSdk.TransactionBuilder(account, {
         fee: await server.fetchBaseFee(),
         networkPassphrase: STELLAR_NETWORK,
+        memo: swiftexSwapMemo(),
       })
         .addOperation(op)
         .setTimeout(30)
@@ -263,6 +265,7 @@ const Offers_manages = () => {
       const transaction = new StellarSdk.TransactionBuilder(account, {
         fee: await server.fetchBaseFee(),
         networkPassphrase: STELLAR_NETWORK,
+        memo: swiftexSwapMemo(),
       })
         .addOperation(
           StellarSdk.Operation.manageSellOffer({

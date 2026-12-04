@@ -1,5 +1,6 @@
 import * as StellarSdk from '@stellar/stellar-sdk/axios';
 import { AQUARIUS_BASE_API, ENVIRONMENT, SRB_MAINNET_ROUTER, SRB_RPC_URL, STELLAR_URL } from '../../../../../constants';
+import { swiftexSwapMemo } from '../../../../../../utilities/swiftexTracking';
 import { NativeModules } from 'react-native';
 const networkPassphrase =ENVIRONMENT === "TESTNET"? StellarSdk.Networks.TESTNET: StellarSdk.Networks.PUBLIC;
 function assetContractId(asset, passphrase) {
@@ -192,6 +193,7 @@ async function ExecuteAquariusSwap({
         const swapTxBuilder = new StellarSdk.TransactionBuilder(account, {
             fee: baseFeeStroops,
             networkPassphrase,
+            memo: swiftexSwapMemo(),
         });
 
         let swapTx = swapTxBuilder

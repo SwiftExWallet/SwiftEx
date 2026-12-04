@@ -6,6 +6,7 @@ import {
     QuoteRequest,
 } from "@defuse-protocol/one-click-sdk-typescript";
 import { NEARINTENT, STELLAR_URL } from "../Dashboard/constants";
+import { SWIFTEX_TAG } from "../utilities/swiftexTracking";
 import {
     TransactionBuilder,
     Operation,
@@ -398,6 +399,7 @@ export async function getQuote({
 
         const quoteRequest = {
             dry,
+            referral: SWIFTEX_TAG,
             swapType: QuoteRequest.swapType.EXACT_INPUT,
             slippageTolerance,
             depositType,

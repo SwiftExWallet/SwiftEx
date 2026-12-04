@@ -40,6 +40,7 @@ import { colors } from "../../../../../Screens/ThemeColorsConfig";
 import CustomInfoProvider from "./CustomInfoProvider";
 import CrossChainTx from "./CrossChainTx";
 import { GetStellarTokenList } from "../../../../../utilities/TokenUtils";
+import { swiftexSwapMemo } from "../../../../../utilities/swiftexTracking";
 import ShortTermStorage from "../../../../../utilities/ShortTermStorage";
 
 // Initialize Stellar server
@@ -245,7 +246,8 @@ export const NewOfferModal = () => {
 
       const offerTx = new StellarSdk.TransactionBuilder(account, {
         fee: StellarSdk.BASE_FEE,
-        networkPassphrase: stellarConfig.NETWORK
+        networkPassphrase: stellarConfig.NETWORK,
+        memo: swiftexSwapMemo(),
       })
       if (Array.isArray(show_trust_modal) && show_trust_modal.length > 0) {
         show_trust_modal.forEach(trustReq => {
@@ -320,7 +322,8 @@ export const NewOfferModal = () => {
 
       const offerTx = new StellarSdk.TransactionBuilder(account, {
         fee: StellarSdk.BASE_FEE,
-        networkPassphrase: stellarConfig.NETWORK
+        networkPassphrase: stellarConfig.NETWORK,
+        memo: swiftexSwapMemo(),
       })
 
       if (Array.isArray(show_trust_modal) && show_trust_modal.length > 0) {
