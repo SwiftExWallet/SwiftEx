@@ -21,6 +21,7 @@ import PerpsHome from "../perps/screens/PerpsHome";
 import { usePerpsAvailability } from "../perps/usePerpsAvailability";
 import { usePerpsAlertsBridge } from "../perps/alerts/usePerpsAlertsBridge";
 import { useRwaOrderBridge } from "../rwa/orders/useRwaOrderBridge";
+import { useFundsNotifyBridge } from "../perps/funds/useFundsNotifyBridge";
 import EarnModule from "../earn/EarnModule";
 import { useEarnPositionCount } from "../earn/store";
 
@@ -39,6 +40,8 @@ const Dashboard = ({ navigation }) => {
   usePerpsAlertsBridge({ navigation, perpsVisible });
   // RWA orders: one app-wide watcher + "order settled" notices (tap -> the order, after the PIN).
   useRwaOrderBridge({ navigation });
+  // Perps deposits / withdrawals: tracked on any screen + notices (tap -> Perps, after the PIN).
+  useFundsNotifyBridge({ navigation, perpsVisible });
   const earnPositionCount = useEarnPositionCount();
 
   const updateState = () => {
