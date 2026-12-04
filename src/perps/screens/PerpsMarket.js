@@ -291,7 +291,7 @@ const PerpsMarket = ({ navigation, route }) => {
             maxLeverage={maxLeverage || DEFAULT_MAX_LEVERAGE}
             agentState={{ agent: agentState.agent, user: agentState.user, onInvalid: agentState.reset }}
             account={accountForPanel}
-            onPlaced={accountState.refresh}
+            onPlaced={(reason) => accountState.refresh(typeof reason === "string" ? reason : "order")}
             onShowNew={showNew}
             positionBar={
               myPosition || myOrders.length ? (

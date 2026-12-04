@@ -3,6 +3,7 @@ import { fetchAccount, fetchOpenOrders, fetchPositions } from "../api/asterTrade
 import { asterWs } from "../api/asterWs";
 import { isValid, toUnits } from "../utils/decimal";
 import { perpsEquity } from "../utils/accountTotals";
+import { syncPerpsAlerts } from "../alerts/alertsClient";
 
 const POLL_MS = 5000;
 const NO_DEPOSIT_CODE = -5050;
@@ -20,6 +21,7 @@ const EMPTY = {
   loading: false,
   updatedAt: 0,
   invalidAt: 0, // set when Aster says the agent is no longer valid
+  alertsRaw: null, // last { account, positionRisk } (alerts sheet: margin ratios, no extra calls)
 };
 let store = { ...EMPTY };
 const listeners = new Set();
@@ -31,6 +33,7 @@ const setStore = (patch) => {
 let current = null; // { agent, user, key }
 let inflight = null;
 let timer = null;
+let forceAlerts = null; // reason: the next completed refresh uploads the alerts snapshot at once
 const activeTokens = new Set();
 
 const keyOf = (agent, user) => (agent && user ? `${agent.address}|${user}` : null);
@@ -39,6 +42,10 @@ const refreshStore = () => {
   if (!current) return Promise.resolve();
   if (inflight) return inflight;
   const { agent, user, key } = current;
+  // Liquidation alerts: an explicit refresh (after an order / close / deposit / withdraw /
+  // pull-to-refresh) uploads at once; the 5 s poll is throttled inside syncPerpsAlerts.
+  const alertsForce = forceAlerts;
+  forceAlerts = null;
   setStore({ loading: true });
   inflight = (async () => {
     const [acc, pos, ord] = await Promise.all([
@@ -77,7 +84,18 @@ const refreshStore = () => {
       patch.positions = pos.data.filter((p) => isValid(p.positionAmt) && !toUnits(p.positionAmt).isZero());
     }
     if (!ord.error && Array.isArray(ord.data)) patch.openOrders = ord.data;
+    const fresh = !acc.error && acc.data && !pos.error && Array.isArray(pos.data);
+    if (fresh) patch.alertsRaw = { account: acc.data, positionRisk: pos.data };
     setStore(patch);
+    if (fresh) {
+      syncPerpsAlerts({
+        reason: alertsForce || "poll",
+        force: !!alertsForce,
+        user,
+        agent,
+        raw: { account: acc.data, positionRisk: pos.data },
+      });
+    }
   })().finally(() => {
     inflight = null;
     setStore({ loading: false });
@@ -143,7 +161,13 @@ export const usePerpsAccount = ({ agent, user, active, onAgentInvalid }) => {
     };
   }, [active, key]);
 
-  const refresh = useCallback(() => refreshStore(), []);
+  // reason (alerts snapshot): order | close | margin | deposit | withdraw | leverage | push |
+  // foreground. Non-string arguments (e.g. used directly as an onPress handler) count as foreground.
+  const refresh = useCallback((reason) => {
+    // If a poll is already running, the next refresh (≤5 s) carries the forced alerts upload.
+    forceAlerts = typeof reason === "string" && reason ? reason : "foreground";
+    return refreshStore();
+  }, []);
 
   // Live mark prices for open positions.
   const positions = key && snap.key === key ? snap.positions : [];
@@ -178,6 +202,8 @@ export const usePerpsAccount = ({ agent, user, active, onAgentInvalid }) => {
     noDeposit: mine ? snap.noDeposit : false,
     error: mine ? snap.error : null,
     loading: mine ? snap.loading : false,
+    alertsRaw: mine ? snap.alertsRaw : null,
+    updatedAt: mine ? snap.updatedAt : 0,
     marks,
     refresh,
   };

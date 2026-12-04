@@ -12,7 +12,7 @@ const metaOf = (symbol) => (getCachedMarketMeta() || {})[symbol] || {};
 
 const absStr = (v) => (gt(v, "0") ? toPlain(v) : sub("0", v));
 
-const PositionRow = ({ p, mark, theme, onClose }) => {
+const PositionRow = ({ p, mark, liq, theme, onClose, onAddMargin }) => {
   const meta = metaOf(p.symbol);
   const isLong = gt(p.positionAmt, "0");
   const lev = Number(p.leverage) || null;
@@ -42,6 +42,16 @@ const PositionRow = ({ p, mark, theme, onClose }) => {
           {String(p.marginType || "").toLowerCase() === "cross" ? "Cross" : "Isolated"}
         </Text>
         <View style={{ flex: 1 }} />
+        {onAddMargin ? (
+          <TouchableOpacity
+            accessibilityRole="button"
+            accessibilityLabel={`Add margin to ${meta.baseAsset || p.symbol}`}
+            onPress={() => onAddMargin(p)}
+            style={[styles.closeBtn, styles.addBtn, { borderColor: theme.buttonColor }]}
+          >
+            <Text style={[styles.closeTxt, { color: theme.buttonColor }]}>Add margin</Text>
+          </TouchableOpacity>
+        ) : null}
         <TouchableOpacity
           accessibilityRole="button"
           onPress={() => onClose(p)}
@@ -59,7 +69,13 @@ const PositionRow = ({ p, mark, theme, onClose }) => {
         <Cell
           theme={theme}
           label="Liq. price"
-          value={isPositive(p.liquidationPrice) ? `$${formatPrice(p.liquidationPrice, meta.tickSize)}` : "—"}
+          value={
+            isPositive(p.liquidationPrice)
+              ? `$${formatPrice(p.liquidationPrice, meta.tickSize)}`
+              : liq
+              ? `$${formatPrice(String(liq), meta.tickSize)}`
+              : "—"
+          }
         />
         <Cell
           theme={theme}
@@ -128,7 +144,7 @@ const OrderRow = ({ o, theme, onCancel }) => {
 // Positions + open orders on the Perps tab.
 // highlight: { key, pulse, strength } glows that row (after "View position"); onRowLayout(key, y)
 // reports each row's y inside this section, onLayout the section's own layout (for scrolling).
-const PositionsSection = ({ theme, positions, openOrders, marks, onClosePosition, onCancelOrder, highlight, onRowLayout, onLayout }) => {
+const PositionsSection = ({ theme, positions, openOrders, marks, liqPrices, onClosePosition, onCancelOrder, onAddMargin, highlight, onRowLayout, onLayout }) => {
   if (!positions.length && !openOrders.length) return null;
   const glow = (key) => (highlight && highlight.key === key ? highlight : null);
   const wrap = (key, child) => {
@@ -152,7 +168,7 @@ const PositionsSection = ({ theme, positions, openOrders, marks, onClosePosition
         <>
           <Text style={[styles.title, { color: theme.headingTx }]}>Positions</Text>
           {positions.map((p) =>
-            wrap(positionKey(p), <PositionRow p={p} mark={marks[p.symbol]} theme={theme} onClose={onClosePosition} />)
+            wrap(positionKey(p), <PositionRow p={p} mark={marks[p.symbol]} liq={liqPrices ? liqPrices[positionKey(p)] : null} theme={theme} onClose={onClosePosition} onAddMargin={onAddMargin} />)
           )}
         </>
       ) : null}
@@ -181,6 +197,7 @@ const styles = StyleSheet.create({
   mode: { fontSize: 12, marginLeft: 8 },
   closeBtn: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 5 },
   closeTxt: { fontSize: 13, fontWeight: "700" },
+  addBtn: { marginRight: 8 },
   grid: { flexDirection: "row", marginTop: 10 },
   cell: { flex: 1 },
   cellLabel: { fontSize: 11 },

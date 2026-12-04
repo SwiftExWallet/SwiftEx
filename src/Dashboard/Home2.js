@@ -18,6 +18,7 @@ import { setCurrentWallet } from "../components/Redux/actions/auth";
 import { useNavigationState } from "@react-navigation/native";
 import { useFocusEffect } from "@react-navigation/native";
 import LockAppModal from "./Modals/lockAppModal";
+import { setAppLocked } from "../utils/appLock";
 import useFirebaseCloudMessaging from "./notifications/firebaseNotifications";
 import CustomInfoProvider from "./exchange/crypto-exchange-front-end-main/src/components/CustomInfoProvider";
 import { colors } from "../Screens/ThemeColorsConfig";
@@ -32,6 +33,7 @@ const Home2 = ({ navigation }) => {
   const dispatch = useDispatch();
   const currentState = useRef(AppState.currentState);
   const [visible, setVisible] = useState(false)
+  useEffect(() => setAppLocked(visible), [visible]); // Perps alert taps wait for the PIN
   const { getToken, requestUserPermission } = useFirebaseCloudMessaging();
   const mergeWithApiTokens = async (apiTokens) => {
     try {

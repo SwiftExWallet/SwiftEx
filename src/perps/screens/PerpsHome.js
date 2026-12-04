@@ -23,12 +23,19 @@ import { useAsterMarkets } from "../hooks/useAsterMarkets";
 import { formatPrice, formatPercent, formatCompactUsd } from "../utils/format";
 import { usePerpsAgent } from "../hooks/usePerpsAgent";
 import TradingCard from "../components/TradingCard";
+import AlertsSheet from "../components/AlertsSheet";
+import { PERPS_NETWORK } from "../network";
+import { PERPS_ALERTS_ENABLED } from "../config";
 import CoinLogo from "../components/CoinLogo";
 import { useAssetLogos } from "../hooks/useAssetLogos";
 import { useAppActive } from "../hooks/useAppActive";
 import PositionsSection from "../components/PositionsSection";
+import AddMarginSheet from "../components/AddMarginSheet";
 import { DepositSheet, WithdrawSheet } from "../components/FundsSheets";
 import PerpsHistory from "../components/PerpsHistory";
+import { removePerpsAlertsDevice, snapshotAccountFrom } from "../alerts/alertsClient";
+import { displayLiqPrice } from "../utils/liqMath";
+import { useAppLocked } from "../../utils/appLock";
 import { usePerpsAccount } from "../hooks/usePerpsAccount";
 import { useDepositTracker, onPerpsBalance, clearDeposit, watchCredit, mayBeCredited } from "../storage/depositTracker";
 import { useWithdrawTracker, watchWithdraw, clearWithdraw } from "../storage/withdrawTracker";
@@ -36,11 +43,17 @@ import { chainById, displayName } from "../api/asterAssets";
 import { cancelOrder, placeOrder, fetchMultiAssetsMode } from "../api/asterTrade";
 import { buildCloseOrder } from "../utils/orderMath";
 import { friendlyAsterError } from "../utils/asterErrors";
-import { showInfo } from "../utils/modalSafe";
+import { showInfo, whenModalsClear } from "../utils/modalSafe";
 import { startMultiAssetsFlow } from "../api/multiAssetsFlow";
 import { logPerpsError, getPerpsErrors, formatPerpsErrors, clearPerpsErrors } from "../utils/perpsLog";
 import { withTimeout } from "../utils/async";
-import { useFocusRequest, consumeFocus, findFocusTarget, getFocusRequest } from "../utils/positionFocus";
+import { useFocusRequest, consumeFocus, findFocusTarget, getFocusRequest, positionKey } from "../utils/positionFocus";
+import {
+  getPerpsScreenAction,
+  consumePerpsScreenAction,
+  onPerpsScreenAction,
+  findAlertPosition,
+} from "../alerts/notificationRoute";
 
 
 const MarketRow = React.memo(({ item, theme, onPress }) => {
@@ -91,6 +104,7 @@ const PerpsHome = () => {
   const [query, setQuery] = useState("");
   const [menuOpen, setMenuOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
+  const [alertsOpen, setAlertsOpen] = useState(false);
   const deposit = useDepositTracker();
   // The full-screen History covers this list: pause its market stream + account poller meanwhile
   // (the poller keeps running if a deposit is waiting for its credit).
@@ -123,7 +137,7 @@ const PerpsHome = () => {
         `${deposit.record.amount} ${displayName(deposit.record.asset || "USDT")} is now in your Perps balance.`
       );
       clearDeposit();
-      accountState.refresh();
+      accountState.refresh("deposit");
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [depositCredited, sheet]);
@@ -175,7 +189,7 @@ const PerpsHome = () => {
       user: agentState.user,
       onDone: (enabled) => {
         if (enabled) setMultiAssets(true);
-        accountState.refresh();
+        accountState.refresh("leverage"); // margin mode changed
       },
     });
   };
@@ -183,7 +197,7 @@ const PerpsHome = () => {
   // Close position / cancel order. Never leaves the UI waiting; a lost reply is "unknown",
   // not "failed" (refresh and check before trying again).
   const actionBusy = useRef(false);
-  const runAction = async (title, fn) => {
+  const runAction = async (title, fn, reason = "order") => {
     if (actionBusy.current) return;
     actionBusy.current = true;
     try {
@@ -200,9 +214,47 @@ const PerpsHome = () => {
       showInfo("error", title, "Something went wrong. Check your positions and orders.");
     } finally {
       actionBusy.current = false;
-      accountState.refresh();
+      accountState.refresh(reason);
     }
   };
+
+  // ---- Add margin ----
+  // The sheet follows the live row (key), so its numbers update with each 5 s poll.
+  const [marginKey, setMarginKey] = useState(null);
+  const [depositAmount, setDepositAmount] = useState(null);
+  // Row liquidation price: Aster's, or the estimate when Aster reports 0 (isolated positions).
+  const liqPrices = useMemo(() => {
+    const snap = snapshotAccountFrom(accountState.alertsRaw);
+    const out = {};
+    accountState.positions.forEach((p) => {
+      const v = displayLiqPrice(p, snap);
+      if (v) out[positionKey(p)] = v;
+    });
+    return out;
+  }, [accountState.positions, accountState.alertsRaw]);
+  const marginFor = marginKey ? accountState.positions.find((p) => positionKey(p) === marginKey) || null : null;
+  useEffect(() => {
+    if (marginKey && accountState.updatedAt && !marginFor) setMarginKey(null); // position closed meanwhile
+  }, [marginKey, marginFor, accountState.updatedAt]);
+  const onMarginAdded = (amt) => {
+    setMarginKey(null);
+    accountState.refresh("margin"); // new margin + liquidation price, and an alerts snapshot
+    whenModalsClear(() => showInfo("success", "Margin added", `$${amt} added. The liquidation price is updating.`));
+  };
+  const onMarginResult = (r) => {
+    setMarginKey(null);
+    if (r.refresh) accountState.refresh("margin");
+    whenModalsClear(() => showInfo(r.type, r.title, r.msg));
+  };
+  // Cross: margin = Perps balance -> the Deposit sheet, pre-filled (snapshot "deposit" once credited).
+  const onMarginDeposit = (amt) => {
+    setMarginKey(null);
+    setDepositAmount(amt);
+    whenModalsClear(() => setSheet("deposit"));
+  };
+  useEffect(() => {
+    if (sheet !== "deposit") setDepositAmount(null);
+  }, [sheet]);
 
   // Hidden diagnostics: long-press the "Perps" title to read the last 20 Perps errors (no secrets).
   const showErrorLog = async () => {
@@ -224,7 +276,8 @@ const PerpsHome = () => {
         { text: "Cancel", style: "cancel" },
         {
           text: "Close",
-          onPress: () => runAction("Close position", () => placeOrder(agentState.agent, agentState.user, order)),
+          onPress: () =>
+            runAction("Close position", () => placeOrder(agentState.agent, agentState.user, order), "close"),
         },
       ]
     );
@@ -264,7 +317,7 @@ const PerpsHome = () => {
       // normal 5s poll.
       if (refreshedFor.current !== focusReq.at) {
         refreshedFor.current = focusReq.at;
-        accountState.refresh();
+        accountState.refresh("order");
       }
       return undefined;
     }
@@ -280,6 +333,37 @@ const PerpsHome = () => {
     return () => clearTimeout(id);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [focusReq, isFocused, tradingEnabled, positions, openOrders]);
+
+  // ---- Tapped liquidation alert (usePerpsAlertsBridge) ----
+  // Waits for a poll newer than the tap, then: level 1/2 -> Add margin sheet on that position;
+  // level 3 / liquidated -> History (positions stay underneath).
+  // Never opened over the PIN lock: waits until the app is unlocked.
+  const appLocked = useAppLocked();
+  const [alertAction, setAlertAction] = useState(() => getPerpsScreenAction());
+  useEffect(() => onPerpsScreenAction(() => setAlertAction(getPerpsScreenAction())), []);
+  const alertRefreshFor = useRef(null);
+  useEffect(() => {
+    if (!alertAction || !isFocused || !tradingEnabled || appLocked) return;
+    if (!getPerpsScreenAction()) {
+      consumePerpsScreenAction(alertAction); // expired
+      return;
+    }
+    if (accountState.updatedAt < alertAction.at) {
+      if (alertRefreshFor.current !== alertAction.at) {
+        alertRefreshFor.current = alertAction.at;
+        accountState.refresh("push");
+      }
+      return;
+    }
+    consumePerpsScreenAction(alertAction);
+    if (alertAction.action === "review") {
+      setHistoryOpen(true);
+      return;
+    }
+    const target = findAlertPosition(alertAction, positions);
+    if (target) whenModalsClear(() => setMarginKey(positionKey(target)));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [alertAction, isFocused, tradingEnabled, appLocked, accountState.updatedAt]);
 
   // Tab badge: number of open positions (shared account poller; no extra requests).
   const positionCount = tradingEnabled ? positions.length : 0;
@@ -302,7 +386,7 @@ const PerpsHome = () => {
   const onRefresh = useCallback(() => {
     refresh();
     agentState.refreshAccount();
-    accountState.refresh();
+    accountState.refresh("foreground");
   }, [refresh, agentState, accountState]);
 
   const confirmReset = () => {
@@ -313,7 +397,13 @@ const PerpsHome = () => {
       "This removes the trading key from this device. You can enable trading again at any time.",
       [
         { text: "Cancel", style: "cancel" },
-        { text: "Reset", onPress: () => agentState.reset() },
+        {
+          text: "Reset",
+          onPress: () => {
+            agentState.reset();
+            removePerpsAlertsDevice("perps-reset"); // Perps disconnected: stop liquidation alerts
+          },
+        },
       ]
     );
   };
@@ -328,25 +418,48 @@ const PerpsHome = () => {
     [theme, openMarket]
   );
 
+  const titleText = (
+    <Text onLongPress={showErrorLog} delayLongPress={1200} style={[styles.title, { color: theme.headingTx }]}>
+      Perps
+    </Text>
+  );
   const header = (
     <View>
       <View style={styles.titleRow}>
-        <Text
-          onLongPress={showErrorLog}
-          delayLongPress={1200}
-          style={[styles.title, { color: theme.headingTx }]}
-        >
-          Perps
-        </Text>
+        {PERPS_NETWORK.isTestnet ? (
+          <View style={styles.titleWrap}>
+            {titleText}
+            <View style={[styles.testnetBadge, { borderColor: theme.warn }]}>
+              <Text style={[styles.testnetBadgeTx, { color: theme.warn }]}>TESTNET</Text>
+            </View>
+          </View>
+        ) : (
+          titleText
+        )}
         {agentState.status === "enabled" ? (
-          <TouchableOpacity
-            accessibilityRole="button"
-            accessibilityLabel="More options"
-            onPress={() => setMenuOpen(!menuOpen)}
-            style={styles.menuBtn}
-          >
-            <Icon name="ellipsis-horizontal" type="ionicon" size={24} color={theme.headingTx} />
-          </TouchableOpacity>
+          <View style={styles.headBtns}>
+            {PERPS_ALERTS_ENABLED ? (
+              <TouchableOpacity
+                accessibilityRole="button"
+                accessibilityLabel="Liquidation alerts"
+                onPress={() => {
+                  setMenuOpen(false);
+                  setAlertsOpen(true);
+                }}
+                style={styles.menuBtn}
+              >
+                <Icon name="notifications-outline" type="ionicon" size={23} color={theme.headingTx} />
+              </TouchableOpacity>
+            ) : null}
+            <TouchableOpacity
+              accessibilityRole="button"
+              accessibilityLabel="More options"
+              onPress={() => setMenuOpen(!menuOpen)}
+              style={styles.menuBtn}
+            >
+              <Icon name="ellipsis-horizontal" type="ionicon" size={24} color={theme.headingTx} />
+            </TouchableOpacity>
+          </View>
         ) : null}
       </View>
       {menuOpen && agentState.status === "enabled" ? (
@@ -426,6 +539,8 @@ const PerpsHome = () => {
           marks={accountState.marks}
           onClosePosition={onClosePosition}
           onCancelOrder={onCancelOrder}
+          liqPrices={liqPrices}
+          onAddMargin={(p) => setMarginKey(positionKey(p))}
           highlight={highlight}
           onLayout={(e) => {
             sectionY.current = e.nativeEvent.layout.y;
@@ -539,6 +654,20 @@ const PerpsHome = () => {
             perpsBalance={perpsBalance}
             multiAssets={multiAssets}
             onEnableMultiAssets={enableMultiAssets}
+            initialAmount={depositAmount}
+          />
+          <AddMarginSheet
+            visible={!!marginFor}
+            onClose={() => setMarginKey(null)}
+            theme={theme}
+            position={marginFor}
+            raw={accountState.alertsRaw}
+            available={accountState.account ? accountState.account.available : null}
+            agent={agentState.agent}
+            user={agentState.user}
+            onAdded={onMarginAdded}
+            onDeposit={onMarginDeposit}
+            onResult={onMarginResult}
           />
           {historyOpen ? (
             <PerpsHistory
@@ -550,6 +679,15 @@ const PerpsHome = () => {
               user={agentState.user}
             />
           ) : null}
+          {PERPS_ALERTS_ENABLED ? (
+            <AlertsSheet
+              visible={alertsOpen}
+              onClose={() => setAlertsOpen(false)}
+              theme={theme}
+              user={agentState.user}
+              raw={accountState.alertsRaw}
+            />
+          ) : null}
           <WithdrawSheet
             visible={sheet === "withdraw"}
             onClose={() => setSheet(null)}
@@ -557,7 +695,7 @@ const PerpsHome = () => {
             agent={agentState.agent}
             user={agentState.user}
             available={accountState.account ? accountState.account.available : null}
-            onWithdrawn={accountState.refresh}
+            onWithdrawn={() => accountState.refresh("withdraw")}
           />
         </>
       ) : null}
@@ -582,6 +720,10 @@ const styles = StyleSheet.create({
     justifyContent: "space-between",
     paddingRight: 12,
   },
+  headBtns: { flexDirection: "row", alignItems: "center" },
+  titleWrap: { flexDirection: "row", alignItems: "center" },
+  testnetBadge: { borderWidth: 1, borderRadius: 4, paddingHorizontal: 6, paddingVertical: 1, marginLeft: -9 },
+  testnetBadgeTx: { fontSize: 11, fontWeight: "800", letterSpacing: 0.5 },
   menuBtn: {
     padding: 6,
   },

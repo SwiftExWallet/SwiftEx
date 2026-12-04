@@ -16,6 +16,25 @@ export const useMainEvmAddress = () => {
     : null;
 };
 
+// Cold start (e.g. opened from a notification): until the PIN unlock, Redux `wallet` is null or
+// still a pending Promise (seen live: keys _A/_x/_y/_z for ~the whole PIN screen), so the
+// address is missing although the wallet has one. Show "loading" then, not "no EVM wallet".
+// A real wallet object (even Stellar-only) has a name / address. After WALLET_LOAD_GRACE_MS
+// without one the normal no-evm card shows.
+const WALLET_LOAD_GRACE_MS = 20000;
+export const isWalletLoaded = (w) =>
+  !!w && typeof w === "object" && typeof w.then !== "function" && ("address" in w || "name" in w);
+const useWalletLoading = () => {
+  const hasWallet = useSelector((state) => isWalletLoaded(state && state.wallet));
+  const [graceOver, setGraceOver] = useState(false);
+  useEffect(() => {
+    if (hasWallet) return undefined;
+    const t = setTimeout(() => setGraceOver(true), WALLET_LOAD_GRACE_MS);
+    return () => clearTimeout(t);
+  }, [hasWallet]);
+  return !hasWallet && !graceOver;
+};
+
 // ONE in-memory agent state for the app session, shared by every screen (Perps tab, market
 // screen), so a screen opened later has the trading key immediately and a reset/enable in one
 // place updates all of them. Loaded from secure storage once per wallet.
@@ -46,9 +65,19 @@ const loadAgentOnce = (user) => {
   return promise;
 };
 
+// Read-only: the usable trading key for `user` (this session's shared copy, else secure storage),
+// or null. Used by liquidation alerts outside the Perps screens; never changes the shared state.
+export const getUsableAgent = async (user) => {
+  if (!user || !isAgentStoreAvailable()) return null;
+  if (shared.user === user && shared.status) return isUsable(shared.agent) ? shared.agent : null;
+  const stored = await loadAgentOnce(user);
+  return isUsable(stored) ? stored : null;
+};
+
 // status: checking | no-evm | locked (native secure storage missing, e.g. old build + OTA JS) | not-enabled | enabling | enabled
 export const usePerpsAgent = (active) => {
   const user = useMainEvmAddress();
+  const walletLoading = useWalletLoading();
   const initial = shared.user === user && user ? shared : null;
   const [status, setStatus] = useState(initial ? initial.status : "checking");
   const [agent, setAgent] = useState(initial ? initial.agent : null);
@@ -98,7 +127,7 @@ export const usePerpsAgent = (active) => {
     setError(null);
     if (!user) {
       setAgent(null);
-      setStatus("no-evm");
+      setStatus(walletLoading ? "checking" : "no-evm");
       return undefined;
     }
     if (!isAgentStoreAvailable()) {
@@ -131,7 +160,7 @@ export const usePerpsAgent = (active) => {
     return () => {
       cancelled = true;
     };
-  }, [user, dropAgent]);
+  }, [user, dropAgent, walletLoading]);
 
   // Max leverage per market: fetched once per app session (signed), shared via asterSigned.
   // Account balances / positions come from the shared account store (usePerpsAccount).
