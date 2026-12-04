@@ -1460,7 +1460,6 @@ function logActivationForRecovery(data, stellarAccount, evmSwapParams) {
     amountIn: evmSwapParams?.amount,
     amountOut: evmSwapParams?.amount,
     txType: "Bridge",
-    status: "unreconciled_deposit",
     fromTokenMetaData: evmSwapParams?.originSymbol,
   }).catch((e) => logWarn("syncTx logging failed (recovery record)", e));
 }

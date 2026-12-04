@@ -206,7 +206,7 @@ const ShortTermStorage = {
       const stableCoins = ['USDT', 'USDC'];
       const usdValue = stableCoins.includes(payload.fromToken?.toUpperCase())
         ? Number(payload.amountIn)
-        : await CoinsToUSD(payload.fromChain, payload.fromTokenMetaData, Number(payload.amountIn));
+        : await CoinsToUSD(payload.fromChain, payload.fromTokenMetaData, Number(payload.amountIn), payload.fromToken);
 
       const providerEnumMap = {
         '1inch':           'ONEINCH_FUSION',
@@ -242,12 +242,20 @@ const ShortTermStorage = {
         toChain: chainNameMap[payload.toChain] || payload.toChain,
       };
 
-      const keysToRemove = ["fromAddress", "toAddress", "fromTokenMetaData"];
-      const normalizedPayload = Object.fromEntries(
-        Object.entries(baseNormalizedPayload).filter(
-          ([key]) => !keysToRemove.includes(key)
-        )
-      );
+      const allowedKeys = [
+        "quoteId", "txHash", "provider", "walletAddress", "fromAddress", "toAddress",
+        "fromChain", "toChain", "fromToken", "toToken", "amountIn", "amountOut",
+        "txType", "status", "encryptedFusionSecrets", "memo", "usdValue", "depositAddress",
+      ];
+      const stringKeys = ["amountIn", "amountOut", "quoteId", "memo", "depositAddress"];
+      const normalizedPayload = {};
+      for (const key of allowedKeys) {
+        let value = baseNormalizedPayload[key];
+        if (value === undefined || value === null || value === "") continue;
+        if (stringKeys.includes(key) && typeof value !== "string") value = String(value);
+        if (key === "usdValue" && !Number.isFinite(value)) continue;
+        normalizedPayload[key] = value;
+      }
 
       const response = await proxyRequest('/v1/swapOrders/store', PPOST, normalizedPayload);
       if (response.err?.status) {

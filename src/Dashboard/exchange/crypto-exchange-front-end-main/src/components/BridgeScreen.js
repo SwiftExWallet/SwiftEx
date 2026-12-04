@@ -14,6 +14,8 @@ import {
   View,
 } from 'react-native';
 import {REACT_APP_HOST} from '../ExchangeConstants';
+import {getToken} from '../api';
+import store from '../../../../../components/Redux/Store';
 import {useDispatch, useSelector} from 'react-redux';
 import {CHAINS} from '../../../../../utilities/TokenUtils';
 import {
@@ -161,15 +163,19 @@ function findStellarUsdcBalance(assetData, portfolio) {
   );
 }
 
+const IS_TESTNET = ENVIRONMENT === 'TESTNET';
+
 const CCTP_CHAIN_META = {
   sepolia: 'ETH',
   arbitrum_sepolia: 'ARB',
   base_sepolia: 'BASE',
   optimism_sepolia: 'OPT',
   avalanche_fuji: 'AVAX',
+  // Mainnet
+  arbitrum: 'ARB',
 };
 
-export const EVM_SOURCE_CHAINS = {
+const TESTNET_EVM_SOURCE_CHAINS = {
   sepolia: {
     label: 'Ethereum Sepolia',
     nativeChainKey: 'ETH',
@@ -201,6 +207,28 @@ export const EVM_SOURCE_CHAINS = {
     supportsFastTransfer: false,
   },
 };
+
+const MAINNET_EVM_SOURCE_CHAINS = {
+  arbitrum: {
+    label: 'Arbitrum',
+    nativeChainKey: 'ARBITRUM',
+    chainId: 42161,
+    supportsFastTransfer: true,
+  },
+};
+
+export const EVM_SOURCE_CHAINS = IS_TESTNET
+  ? TESTNET_EVM_SOURCE_CHAINS
+  : MAINNET_EVM_SOURCE_CHAINS;
+const DEFAULT_SOURCE_CHAIN = IS_TESTNET ? 'sepolia' : 'arbitrum';
+const REVERSE_DESTINATION_KEY = IS_TESTNET ? 'sepolia' : 'arbitrum';
+const REVERSE_DESTINATION_CHAIN = IS_TESTNET
+  ? TESTNET_EVM_SOURCE_CHAINS.sepolia
+  : MAINNET_EVM_SOURCE_CHAINS.arbitrum;
+
+const REVERSE_DESTINATION_PARAMS = IS_TESTNET
+  ? {}
+  : {destinationChain: REVERSE_DESTINATION_KEY};
 
 const STATUS_META = {
   APPROVAL_SIGNATURE_REQUIRED: {
@@ -274,10 +302,28 @@ function getStepIndex(status) {
   return -1;
 }
 
+async function bridgeAuthHeaders() {
+  const deviceToken = await getToken();
+  const walletAddress = store.getState()?.wallet?.address;
+  return {
+    ...(deviceToken
+      ? {
+          authorization: `Bearer ${deviceToken}`,
+          'x-auth-device-token': deviceToken,
+        }
+      : {}),
+    ...(walletAddress ? {'x-wallet-address': walletAddress} : {}),
+  };
+}
+
 async function apiRequest(path, options = {}) {
   const response = await fetch(`${API_BASE_URL}/v1${path}`, {
     ...options,
-    headers: {'Content-Type': 'application/json', ...(options.headers || {})},
+    headers: {
+      'Content-Type': 'application/json',
+      ...(await bridgeAuthHeaders()),
+      ...(options.headers || {}),
+    },
   });
   let data = null;
   try {
@@ -632,7 +678,7 @@ export default function BridgeScreen({directionEnable}) {
 
   const [amount, setAmount] = useState('');
   const [direction, setDirection] = useState(directionEnable);
-  const [sourceChain, setSourceChain] = useState('sepolia');
+  const [sourceChain, setSourceChain] = useState(DEFAULT_SOURCE_CHAIN);
   const [fast, setFast] = useState(true);
   const [quote, setQuote] = useState(null);
   const [transfer, setTransfer] = useState(null);
@@ -657,17 +703,21 @@ export default function BridgeScreen({directionEnable}) {
   const activationRequiredRef = useRef(false);
 
   const selectedChain =
-    EVM_SOURCE_CHAINS[sourceChain] || EVM_SOURCE_CHAINS.sepolia;
+    EVM_SOURCE_CHAINS[sourceChain] || EVM_SOURCE_CHAINS[DEFAULT_SOURCE_CHAIN];
   const effectiveFast = selectedChain.supportsFastTransfer && fast;
   const isReverse = direction === STELLAR_TO_EVM;
   const sourceLabel = isReverse ? 'Stellar' : selectedChain.label;
-  const destinationLabel = isReverse ? 'Ethereum Sepolia' : 'Stellar';
+  const destinationLabel = isReverse
+    ? REVERSE_DESTINATION_CHAIN.label
+    : 'Stellar';
   const sourceAddress = isReverse ? stellarAddress : evmAddress;
   const destinationAddress = isReverse ? evmAddress : stellarAddress;
   const sourceChainMeta = isReverse
     ? CHAINS.STR
     : CHAINS[CCTP_CHAIN_META[sourceChain]];
-  const destinationChainMeta = isReverse ? CHAINS.ETH : CHAINS.STR;
+  const destinationChainMeta = isReverse
+    ? CHAINS[CCTP_CHAIN_META[REVERSE_DESTINATION_KEY]]
+    : CHAINS.STR;
   const shouldShowActivationFee = !isReverse && stellarUsdcReady === false;
   const sourcePortfolioChainKey = !isReverse
     ? CCTP_CHAIN_META[sourceChain]
@@ -935,7 +985,7 @@ export default function BridgeScreen({directionEnable}) {
             amount: amount.trim(),
             direction,
             ...(isReverse ? {} : {sourceChain, fast: effectiveFast}),
-            ...(isReverse ? {fast: false} : {}),
+            ...(isReverse ? {fast: false, ...REVERSE_DESTINATION_PARAMS} : {}),
           }),
         });
         setQuote({
@@ -1077,6 +1127,7 @@ export default function BridgeScreen({directionEnable}) {
             ...(isReverse
               ? {
                   fast: false,
+                  ...REVERSE_DESTINATION_PARAMS,
                   idempotencyKey:
                     reverseIdempotencyRef.current ||
                     (reverseIdempotencyRef.current = `mobile-${Date.now()}-${Math.random()
@@ -1162,7 +1213,8 @@ export default function BridgeScreen({directionEnable}) {
           : JSON.stringify(signingRequest.rawTx);
       const transferChain =
         currentTransfer.direction === STELLAR_TO_EVM
-          ? EVM_SOURCE_CHAINS.sepolia
+          ? EVM_SOURCE_CHAINS[currentTransfer.destinationChain] ||
+            REVERSE_DESTINATION_CHAIN
           : EVM_SOURCE_CHAINS[currentTransfer.sourceChain] || selectedChain;
       const result = await TransactionSigner.signTransaction(
         transferChain.nativeChainKey,
@@ -1348,7 +1400,7 @@ export default function BridgeScreen({directionEnable}) {
   const reset = () => {
     setAmount('');
     setDirection(EVM_TO_STELLAR);
-    setSourceChain('sepolia');
+    setSourceChain(DEFAULT_SOURCE_CHAIN);
     setFast(true);
     setQuote(null);
     setTransfer(null);
@@ -1661,7 +1713,9 @@ export default function BridgeScreen({directionEnable}) {
                 {[
                   ['Amount', `${quote.amount} USDC`],
                   ['Protocol fee', `${quote.protocolFee} USDC`],
-                  ['Max Circle fee', `${quote.maxFee} USDC`],
+                  quote.forwarded
+                    ? ['Circle delivery fee', `${quote.forwardFee} USDC`]
+                    : ['Max Circle fee', `${quote.maxFee} USDC`],
                   ...(quote.requiresWalletActivation ||
                   quote.walletActivationFee
                     ? [

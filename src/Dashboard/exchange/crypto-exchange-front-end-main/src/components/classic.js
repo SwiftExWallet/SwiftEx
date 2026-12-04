@@ -35,7 +35,7 @@ import { QuoteRequest } from '@defuse-protocol/one-click-sdk-typescript';
 import StellarSetupBottomSheet from '../../../../../nearIntent/component/activateWalletUsingNearIntent';
 import { STELLAR_URL } from '../../../../constants';
 
-const classic = ({ props }) => {
+const classic = ({ props, hideHeader }) => {
   const navigation = useNavigation();
   const state = useSelector((state) => state);
   const theme = state.THEME.THEME ? colors.dark : colors.light;
@@ -728,6 +728,8 @@ const classic = ({ props }) => {
         });
         ShortTermStorage.syncTx({
           txHash: responseOfNearIntent.data.depositAddress,
+          depositAddress: responseOfNearIntent.data.depositAddress,
+          memo: responseOfNearIntent.data.depositMemo,
           walletAddress: state.wallet.address,
           fromAddress: state?.wallet?.address,
           toAddress: recieverAddress,
@@ -784,6 +786,7 @@ const classic = ({ props }) => {
           setShowWalletActivation(false)
         }}
       />
+      {!hideHeader && (
       <Exchange_screen_header
         title="Bridge"
         onLeftIconPress={() => {navigation.goBack()}}
@@ -791,6 +794,7 @@ const classic = ({ props }) => {
           console.log("Right icon pressed");
         }}
       />
+      )}
       <ScrollView
         style={styles.scrollView}
         showsVerticalScrollIndicator={false}

@@ -40,6 +40,33 @@ import { PPOST, proxyRequest } from '../../api';
 
 const isContractId = (value) => typeof value === 'string' && value.length === 56 && value.startsWith('C');
 
+const SOROSWAP_NETWORK = ENVIRONMENT === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+const SOROSWAP_PASSPHRASE =
+  SOROSWAP_NETWORK === 'TESTNET'
+    ? StellarSdk.Networks.TESTNET
+    : StellarSdk.Networks.PUBLIC;
+
+const toSoroswapSlippageBps = (slippage) => {
+  const bps = Math.round(parseFloat(slippage) * 100);
+  return Number.isInteger(bps) && bps >= 1 && bps <= 500 ? bps : undefined;
+};
+
+const getSoroswapContract = (token) => {
+  if (!token) return null;
+  if (isContractId(token.contract)) return token.contract;
+
+  try {
+    const asset =
+      token.code === 'XLM' && !token.issuer
+        ? StellarSdk.Asset.native()
+        : new StellarSdk.Asset(token.code, token.issuer);
+    return asset.contractId(SOROSWAP_PASSPHRASE);
+  } catch (error) {
+    console.warn('Soroswap contract id unavailable for', token?.code, error?.message);
+    return null;
+  }
+};
+
 const toDisplay = (raw, decimals = 7) => {
   const value = String(raw ?? '0').padStart(decimals + 1, '0');
   return `${value.slice(0, -decimals)}.${value.slice(-decimals)}`;
@@ -613,7 +640,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     throw new Error('Stellar wallet is not connected');
   }
 
-  if (!fromToken?.contract || !toToken?.contract) {
+  const assetIn = getSoroswapContract(fromToken);
+  const assetOut = getSoroswapContract(toToken);
+
+  if (!assetIn || !assetOut) {
     throw new Error('Soroswap token contract is missing');
   }
 
@@ -628,9 +658,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   // Same human-readable amount as /quote.
   // Do not convert it to base units.
   const payload = {
-    assetIn: fromToken.contract,
-    assetOut: toToken.contract,
+    assetIn,
+    assetOut,
     amount: String(fromAmount),
+    slippageBps: toSoroswapSlippageBps(optionalSlippage),
   };
 
   // 1. Backend checks wallet balance,
@@ -652,7 +683,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 
   if (
     String(prepared.network).toUpperCase() !==
-    'TESTNET'
+    SOROSWAP_NETWORK
   ) {
     throw new Error(
       `Unsupported Soroswap network: ${prepared.network}`
@@ -672,7 +703,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   const transaction =
     StellarSdk.TransactionBuilder.fromXdr(
       prepared.xdr,
-      StellarSdk.Networks.TESTNET
+      SOROSWAP_PASSPHRASE
     );
 
   if (!(transaction instanceof StellarSdk.Transaction)) {
@@ -958,7 +989,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   optionalSlippage
 ) => {
   try {
-    if (!fromToken?.contract || !toToken?.contract) {
+    const assetIn = getSoroswapContract(fromToken);
+    const assetOut = getSoroswapContract(toToken);
+
+    if (!assetIn || !assetOut) {
       return null;
     }
 
@@ -970,9 +1004,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 
     // Backend expects human-readable amount: "0.1"
     const response = await soroswapPost('/quote', {
-      assetIn: fromToken.contract,
-      assetOut: toToken.contract,
+      assetIn,
+      assetOut,
       amount: String(amount),
+      slippageBps: toSoroswapSlippageBps(optionalSlippage),
     });
 
     // Supports both direct and { res: ... } responses.
@@ -980,7 +1015,8 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 
     if (
       !quote ||
-      quote.quoteType !== 'INDICATIVE' ||
+      !['INDICATIVE', 'SDK'].includes(quote.quoteType) ||
+      String(quote.network).toUpperCase() !== SOROSWAP_NETWORK ||
       !quote.estimatedAmountOutFormatted
     ) {
       return null;
@@ -1015,7 +1051,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     return {
       status: true,
       provider: 'Soroswap',
-      network: 'Soroswap (TESTNET)',
+      network: `Soroswap`,
 
       // Keep the full backend quote.
       rawQuote: quote,
@@ -1045,7 +1081,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
       },
 
       swapDetails: {
-        // Backend currently uses fixed 1% slippage.
+        // Slippage the backend applied (user's choice, or its 1% default).
         slippageTolerance:
           `${quote.slippageBps / 100}%`,
 
@@ -1053,7 +1089,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 
         assumedFeeBps: quote.assumedFeeBps,
 
-        priceImpactPct: null,
+        priceImpactPct: quote.priceImpactPct ?? null,
       },
     };
   } catch (error) {

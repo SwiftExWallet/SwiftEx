@@ -148,6 +148,66 @@ const shortenAddress = (address, chars = 4) => {
   return `${address.slice(0, chars + 2)}...${address.slice(-chars)}`;
 };
 
+const BRIDGE_CHAIN_LABELS = {
+  sepolia: 'Sepolia',
+  arbitrum_sepolia: 'Arbitrum Sepolia',
+  base_sepolia: 'Base Sepolia',
+  optimism_sepolia: 'OP Sepolia',
+  avalanche_fuji: 'Avalanche Fuji',
+  arbitrum: 'Arbitrum',
+};
+const BRIDGE_EVM_EXPLORERS = {
+  sepolia: 'https://sepolia.etherscan.io/tx/',
+  arbitrum_sepolia: 'https://sepolia.arbiscan.io/tx/',
+  base_sepolia: 'https://sepolia.basescan.org/tx/',
+  optimism_sepolia: 'https://sepolia-optimism.etherscan.io/tx/',
+  avalanche_fuji: 'https://testnet.snowtrace.io/tx/',
+  arbitrum: 'https://arbiscan.io/tx/',
+};
+const TESTNET_BRIDGE_CHAINS = ['sepolia', 'arbitrum_sepolia', 'base_sepolia', 'optimism_sepolia', 'avalanche_fuji'];
+
+const bridgeStatus = (status) => {
+  if (status === 'COMPLETED') return 'completed';
+  if (status === 'FAILED') return 'failed';
+  return 'pending';
+};
+
+const formatBridgeTransfer = (b) => {
+  const toStellar = b.direction !== 'STELLAR_TO_EVM';
+  const evmChain = toStellar ? b.sourceChain : (b.destinationChain || 'sepolia');
+  const evmLabel = BRIDGE_CHAIN_LABELS[evmChain] || evmChain || 'EVM';
+  return {
+    ...b,
+    isBridge: true,
+    provider: 'CCTP',
+    txType: 'CCTP Bridge',
+    txHash: b.sourceTxHash || b.id,
+    walletAddress: toStellar ? b.evmAddress : b.stellarAddress,
+    evmChain,
+    fromChain: toStellar ? evmLabel : 'Stellar',
+    toChain: toStellar ? 'Stellar' : evmLabel,
+    fromToken: 'USDC',
+    toToken: 'USDC',
+    value: Number(b.amount) || 0,
+    status: bridgeStatus(b.status),
+    bridgeStatus: b.status,
+    timestamp: b.updatedAt && b.status === 'COMPLETED' ? b.updatedAt : b.createdAt,
+  };
+};
+
+const getBridgeExplorerUrl = (item) => {
+  if (!item.sourceTxHash) return null;
+  if (item.direction === 'STELLAR_TO_EVM') {
+    const net = TESTNET_BRIDGE_CHAINS.includes(item.evmChain) ? 'testnet' : 'public';
+    return `https://stellar.expert/explorer/${net}/tx/${item.sourceTxHash}`;
+  }
+  const base = BRIDGE_EVM_EXPLORERS[item.evmChain];
+  return base ? `${base}${item.sourceTxHash}` : null;
+};
+
+const byTimestampDesc = (a, b) =>
+  new Date(b.timestamp || 0).getTime() - new Date(a.timestamp || 0).getTime();
+
 // Skeleton Loader Component
 const TransactionSkeleton = ({ colors }) => (
   <View style={[styles.skeletonCard, { backgroundColor: colors.cardBackground }]}>
@@ -318,6 +378,7 @@ const TransactionCard = ({ item, walletAddress, activeChain, activeFilter, navig
   const status = getStatusConfig();
 
   const getExplorerUrl = async () => {
+    if (item.isBridge) return getBridgeExplorerUrl(item);
     if (item.provider) {
       switch (item.provider) {
         case 'NEARINTENT': return `https://explorer.near-intents.org/transactions/${item.txHash}`;
@@ -364,18 +425,12 @@ const TransactionCard = ({ item, walletAddress, activeChain, activeFilter, navig
     if (is1inchFusion && item.status === 'pending') {
       CustomInfoProvider.show("waiting", "Please Wait", "Checking order status...");
       try {
-        const chain = item.fromChain || activeChain;
-        const providerEnumMap = {
-          '1inch': 'ONEINCH_FUSION',
-          'ONEINCH': 'ONEINCH_FUSION',
-          '1inch_fusion': 'ONEINCH_FUSION',
-          '1inch_fusion_plus': 'ONEINCH_FUSION_PLUS',
-          'FUSION_PLUS': 'ONEINCH_FUSION_PLUS',
-          'EVMTX': 'EVMTX',
-        };
-        const swapProvider = providerEnumMap[item.provider?.toUpperCase?.()] || providerEnumMap[item.provider] || 'ONEINCH_FUSION';
+        const chainAliases = { BNB: 'BSC', OP: 'OPT', AVA: 'AVAX', BAS: 'BASE' };
+        const rawChain = String(item.fromChain || activeChain || '').trim().toUpperCase();
+        const chain = chainAliases[rawChain] || rawChain;
+        const swapProvider = item.provider;
         const { res, err } = await proxyRequest(
-          `/v1/swap/1inch/orderStatus?chain=${chain}&orderHash=${item.txHash || item.orderHash}&swapProvider=${swapProvider}`,
+          `/v1/swap/1inch/orderStatus?chain=${encodeURIComponent(chain)}&orderHash=${encodeURIComponent(item.txHash || item.orderHash)}&swapProvider=${swapProvider}`,
           PGET
         );
 
@@ -639,14 +694,18 @@ const TransactionHistory = () => {
       }
 
       if (res?.ok === true) {
-        const formattedTxs = res.data.data.map(tx => ({
+        const swapTxs = res.data.data.map(tx => ({
           ...tx,
           timestamp: tx.confirmedAt || tx.createdAt
         }));
+        const bridge = res.data.bridgeTransfers;
+        const bridgeTxs = (bridge?.data || []).map(formatBridgeTransfer);
+        const formattedTxs = [...swapTxs, ...bridgeTxs].sort(byTimestampDesc);
+        const more = res.data.hasNext || bridge?.hasNext === true;
 
         setTransactions(prev => isLoadMore ? [...prev, ...formattedTxs] : formattedTxs);
-        setHasNext(res.data.hasNext);
-        if (res.data.hasNext) setPage(prev => prev + 1);
+        setHasNext(more);
+        if (more) setPage(prev => prev + 1);
       }
     } catch (error) {
       console.error('Error fetching transactions:', error);
@@ -673,15 +732,11 @@ const TransactionHistory = () => {
         setLoadingMore(true);
       }
 
-      let endpoint = `/v1/transaction-history`;
-      const params = new URLSearchParams();
-      if (isLoadMore && sentPageKey) params.append('sentPageKey', sentPageKey);
-      if (isLoadMore && receivedPageKey) params.append('receivedPageKey', receivedPageKey);
-      if (params.toString()) endpoint += `?${params.toString()}`;
-
-      const { res, err } = await proxyRequest(endpoint, PPOST, {
+      const { res, err } = await proxyRequest(`/v1/transaction-history`, PPOST, {
         walletAddress,
-        chain: activeChain.toLowerCase() === "bnb" ? "bsc" : activeChain.toLowerCase()
+        chain: activeChain.toLowerCase() === "bnb" ? "bsc" : activeChain.toLowerCase(),
+        ...(isLoadMore && sentPageKey ? { sentPageKey } : {}),
+        ...(isLoadMore && receivedPageKey ? { receivedPageKey } : {}),
       });
 
       if (err?.status) {

@@ -213,6 +213,67 @@ const prepareReview = async (event, walletAddress, stellarKey) => {
   }
 };
 
+let walletPromise = null;
+const owners = [];
+
+const activeOwner = () =>
+  [...owners].reverse().find((o) => o.visibleRef.current) ?? owners[owners.length - 1] ?? null;
+
+const getSharedWallet = () => {
+  if (!walletPromise) {
+    walletPromise = (async () => {
+      const core = new Core({ projectId: WALLET_CONNECT_PROJECT_ID });
+      const web3 = await Web3Wallet.init({
+        core,
+        metadata: {
+          name: WALLET_CONNECT_INFO.name,
+          description: WALLET_CONNECT_INFO.description,
+          url: WALLET_CONNECT_INFO.url,
+          icons: WALLET_CONNECT_INFO.icons,
+          redirect: WALLET_CONNECT_INFO.redirect,
+          userDevice: {
+            brand: await DeviceInfo.getBrand(),
+            model: await DeviceInfo.getModel(),
+            uniqueId: await DeviceInfo.getUniqueIdSync(),
+            type: await DeviceInfo.getDeviceType(),
+            macAddress: (await DeviceInfo.getMacAddress()) || "00000",
+            fcmToken: await messaging().getToken(),
+          },
+        },
+        storageOptions: { asyncStorage: AsyncStorage },
+      });
+
+      web3.on("session_proposal", (p) => activeOwner()?.handlersRef.current.onProposal(p));
+      web3.on("session_request", (e) => {
+        const owner = activeOwner();
+        if (owner) {
+          owner.handlersRef.current.onRequest(web3, e);
+          return;
+        }
+        web3.respondSessionRequest({
+          topic: e.topic,
+          response: { id: e.id, jsonrpc: "2.0", error: { code: 4100, message: "Wallet is not ready. Please try again." } },
+        }).catch(() => { });
+      });
+      web3.on("session_delete", (e) => {
+        owners.forEach((o) => o.handlersRef.current.onSessionsChanged(web3));
+        activeOwner()?.handlersRef.current.onDelete(e);
+      });
+      web3.on("session_expire", (e) => {
+        owners.forEach((o) => o.handlersRef.current.onSessionsChanged(web3));
+        activeOwner()?.handlersRef.current.onExpire(e);
+      });
+      return web3;
+    })().catch((e) => {
+      walletPromise = null;
+      throw e;
+    });
+  }
+  return walletPromise;
+};
+
+const refreshAllSessions = (web3) => owners.forEach((o) => o.handlersRef.current.onSessionsChanged(web3));
+
 // ─── Component ────────────────────────────────────────────────────────────────
 const WalletSyncComponent = ({ visible, onClose, isDark }) => {
   const { hasPermission, requestPermission } = useCameraPermission();
@@ -283,95 +344,83 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
     ask();
   }, [visible]);
 
-  // ─── WalletConnect initialisation ───────────────────────────────────────────
+  const handlersRef = useRef(null);
+  const visibleRef = useRef(visible);
+  visibleRef.current = visible;
+  handlersRef.current = {
+    // Session proposal — user must approve
+    onProposal: (p) => {
+      handleClose();
+      setTimeout(() => {
+        setScanned(false);
+        setTxModalVisible(false);
+        setProposal(p);
+        setSessionModalVisible(true);
+      }, 1300);
+    },
+
+    // Session request — auto-respond or show approval modal
+    onRequest: async (web3, event) => {
+      const method = event?.params?.request?.method;
+      if (AUTO_RESPOND_METHODS.has(method)) {
+        await autoRespondRequest(web3, event);
+        return;
+      }
+      setTimeout(() => handleClose(), 1400);
+      setRiskAck(false);
+      setReview({ requestId: event.id, status: "loading" });
+      prepareReview(event, walletAddressRef.current, stellarKeyRef.current)
+        .then((data) => setReview((r) => (r?.requestId === event.id ? { requestId: event.id, status: "ready", data } : r)))
+        .catch((e) => {
+          console.error("prepareReview:", e);
+          setReview((r) => (r?.requestId === event.id
+            ? { requestId: event.id, status: "error", error: e?.message || "Request could not be verified" }
+            : r));
+        });
+      setTransactionRequest(event);
+      setScanned(false);
+      setSessionModalVisible(false);
+      setTxModalVisible(true);
+    },
+
+    onDelete: () => {
+      setTimeout(() => handleClose(), 1300);
+      CustomInfoProvider.show("info", "Session Ended", "The dApp disconnected the session.");
+    },
+
+    onExpire: () => {
+      CustomInfoProvider.show("error", "Session Expired", "The WalletConnect session timed out.");
+    },
+
+    onSessionsChanged: (web3) => loadActiveSessions(web3),
+  };
+
   useEffect(() => {
-    let web3Instance = null;
-    const init = async () => {
-      try {
-        const core = new Core({ projectId: WALLET_CONNECT_PROJECT_ID });
-        const web3 = await Web3Wallet.init({
-          core,
-          metadata: {
-            name: WALLET_CONNECT_INFO.name,
-            description: WALLET_CONNECT_INFO.description,
-            url: WALLET_CONNECT_INFO.url,
-            icons: WALLET_CONNECT_INFO.icons,
-            redirect: WALLET_CONNECT_INFO.redirect,
-            userDevice: {
-              brand: await DeviceInfo.getBrand(),
-              model: await DeviceInfo.getModel(),
-              uniqueId: await DeviceInfo.getUniqueIdSync(),
-              type: await DeviceInfo.getDeviceType(),
-              macAddress: (await DeviceInfo.getMacAddress()) || "00000",
-              fcmToken: await messaging().getToken(),
-            },
-          },
-          storageOptions: { asyncStorage: AsyncStorage },
-        });
+    let mounted = true;
+    const owner = { handlersRef, visibleRef };
+    owners.push(owner);
 
-        web3Instance = web3;
+    getSharedWallet()
+      .then((web3) => {
+        if (!mounted) return;
         web3Ref.current = web3;
-
-        // Session proposal — user must approve
-        web3.on("session_proposal", (p) => {
-          handleClose();
-          setTimeout(() => {
-            setScanned(false);
-            setTxModalVisible(false);
-            setProposal(p);
-            setSessionModalVisible(true);
-          }, 1300);
-        });
-
-        // Session request — auto-respond or show approval modal
-        web3.on("session_request", async (event) => {
-          const method = event?.params?.request?.method;
-          if (AUTO_RESPOND_METHODS.has(method)) {
-            await autoRespondRequest(web3, event);
-            return;
-          }
-          setTimeout(() => handleClose(), 1400);
-          setRiskAck(false);
-          setReview({ requestId: event.id, status: "loading" });
-          prepareReview(event, walletAddressRef.current, stellarKeyRef.current)
-            .then((data) => setReview((r) => (r?.requestId === event.id ? { requestId: event.id, status: "ready", data } : r)))
-            .catch((e) => {
-              console.error("prepareReview:", e);
-              setReview((r) => (r?.requestId === event.id
-                ? { requestId: event.id, status: "error", error: e?.message || "Request could not be verified" }
-                : r));
-            });
-          setTransactionRequest(event);
-          setScanned(false);
-          setSessionModalVisible(false);
-          setTxModalVisible(true);
-        });
-
-        web3.on("session_delete", ({ topic }) => {
-          setTimeout(() => handleClose(), 1300);
-          setActiveSessions((prev) => prev.filter((s) => s.topic !== topic));
-          CustomInfoProvider.show("info", "Session Ended", "The dApp disconnected the session.");
-        });
-
-        web3.on("session_expire", ({ topic }) => {
-          setActiveSessions((prev) => prev.filter((s) => s.topic !== topic));
-          CustomInfoProvider.show("error", "Session Expired", "The WalletConnect session timed out.");
-        });
-
         setWeb3wallet(web3);
         loadActiveSessions(web3);
-      } catch (err) {
-        console.error("WC Init:", err);
-      }
-    };
+      })
+      .catch((err) => console.error("WC Init:", err));
 
-    init();
     return () => {
-      ["session_proposal", "session_request", "session_delete", "session_expire"]
-        .forEach((e) => { try { web3Instance?.off(e); } catch (_) { } });
+      mounted = false;
+      const i = owners.indexOf(owner);
+      if (i >= 0) owners.splice(i, 1);
       web3Ref.current = null;
     };
   }, []);
+
+  // Another mounted copy may have approved or removed sessions since this one loaded.
+  useEffect(() => {
+    if (visible && web3wallet) loadActiveSessions(web3wallet);
+  }, [visible, web3wallet]);
 
   // ─── Auto-respond (no user tap needed) ─────────────────────────────────────
   const autoRespondRequest = async (web3Instance, event) => {
@@ -631,7 +680,7 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
       await web3wallet.approveSession({ id: proposal.id, namespaces: approvedNamespaces });
       setSessionModalVisible(false);
       setScanned(true);
-      loadActiveSessions(web3wallet);
+      refreshAllSessions(web3wallet);
     } catch (e) {
       console.error("Session approval failed:", e);
       try { await web3wallet.rejectSession({ id: proposal.id, reason: getSdkError("USER_REJECTED") }); } catch (_) { }
@@ -654,7 +703,7 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
     try {
       setLoading(true);
       await web3wallet.disconnectSession({ topic, reason: getSdkError("USER_DISCONNECTED") });
-      loadActiveSessions(web3wallet);
+      refreshAllSessions(web3wallet);
       setScanned(false);
     } catch (e) { console.error(e); }
     finally { setLoading(false); }

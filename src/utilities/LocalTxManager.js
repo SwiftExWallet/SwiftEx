@@ -81,8 +81,10 @@ const LocalTxManager = {
         return { status: false, message: 'No transactions found' };
       }
 
+      const memoMatches = (tx) =>
+        updateData.depositMemo == null || String(tx.depositMemo ?? "") === String(updateData.depositMemo);
       const updatedData = response.data.map(tx => {
-        if (tx.hash === updateData.hash && tx.chain === updateData.chain) {
+        if (tx.hash === updateData.hash && tx.chain === updateData.chain && memoMatches(tx)) {
           return {
             ...tx,
             status: updateData.status,

@@ -1,4 +1,5 @@
 import { Modal, View, Text, ActivityIndicator, StyleSheet, TouchableOpacity, TextInput, Image, Platform, Keyboard, Alert, BackHandler, TouchableWithoutFeedback, ScrollView } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from "../../../../../icon";
 import { FlatList } from 'native-base';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
@@ -25,7 +26,8 @@ import { QuoteRequest } from '@defuse-protocol/one-click-sdk-typescript';
 import LocalTxManager from '../../../../../utilities/LocalTxManager';
 import ShortTermStorage from '../../../../../utilities/ShortTermStorage';
 
-const ExportUSDC = () => {
+const ExportUSDC = ({ hideHeader } = {}) => {
+  const insets = useSafeAreaInsets();
   const Focused = useIsFocused();
   const navigation = useNavigation();
   const state = useSelector((state) => state);
@@ -277,8 +279,9 @@ const ExportUSDC = () => {
             });
             ShortTermStorage.syncTx({
               txHash: NearIntentSwapRes.data.depositAddress,
+              depositAddress: NearIntentSwapRes.data.depositAddress,
               memo:NearIntentSwapRes.data.depositMemo,
-              walletAddress: state.wallet.address,
+              walletAddress: state?.STELLAR_PUBLICK_KEY,
               fromAddress: state?.STELLAR_PUBLICK_KEY,
               toAddress: recieverAddress,
               provider: "NEARINTENT",
@@ -344,7 +347,7 @@ console.log("resQuotes-",resQuotes)
     }
   return (
     <View style={[styles.container,{backgroundColor:theme.bg}]}>
-      <Exchange_screen_header title="Bridge" onLeftIconPress={() => navigation.goBack()} onRightIconPress={() => console.log('Pressed')} />
+      {!hideHeader && <Exchange_screen_header title="Bridge" onLeftIconPress={() => navigation.goBack()} onRightIconPress={() => console.log('Pressed')} />}
       <WalletActivationComponent
         isVisible={stellarWalletActivated}
         onClose={() => { handleWalletActivationComponent() }}
@@ -353,7 +356,11 @@ console.log("resQuotes-",resQuotes)
         appTheme={true}
         shouldNavigateBack={true}
       />
-      <ScrollView style={[styles.scrollCon,{backgroundColor:theme.bg}]}>
+      <ScrollView
+        style={[styles.scrollCon,{backgroundColor:theme.bg}]}
+        contentContainerStyle={{ paddingBottom: hp(4) + insets.bottom }}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={[styles.card,{backgroundColor:theme.cardBg,flexDirection:"column"}]}>
         {/* Select network */}
         <View style={[styles.modalOpen,{backgroundColor:theme.bg}]}>
@@ -605,7 +612,7 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: "#011434",
     width: wp(100),
-    height: hp(100)
+    flex: 1,
   },
   scrollCon: {
     paddingHorizontal:wp(3.5)
@@ -800,7 +807,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     alignSelf: "center",
     height:hp(6.4),
-    marginBottom: hp(10),
+    marginBottom: hp(2),
   },
   confirmButtonText: {
     color: '#fff',

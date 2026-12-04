@@ -217,6 +217,10 @@ const NEAR_INTENT_DEPOSIT_ADDRESSES = new Set([
 
 const isNearIntentWithdrawal = (operation) =>
   operation.type === "payment" && NEAR_INTENT_DEPOSIT_ADDRESSES.has(operation.to);
+
+const nearIntentKey = (depositAddress, memo) => `${depositAddress}|${memo ?? ""}`;
+const sameMemo = (a, b) => String(a ?? "") === String(b ?? "");
+const NEAR_REFRESHABLE_STATUSES = ["pending", "processing", "process", "unknown"];
 const chainIconMap = {
   Ethereum: "ethereum",
   BNB: "currency-bnb",
@@ -714,6 +718,22 @@ const TransactionCard = ({ item, userPublicKey, isDarkMode, onRefreshTx }) => {
 
   const isFailed = item.success === false || ["failed", "Failed", "FAILED"].includes(item.success);
 
+  const nearStatus = String(item.nearIntent?.status || "").toLowerCase();
+  const bridgeStepStatus = !item.nearIntent
+    ? item.success
+    : ["completed", "success"].includes(nearStatus)
+    ? "completed"
+    : "pending";
+  const nearProblemLabel = !item.nearIntent
+    ? null
+    : nearStatus === "refunded"
+    ? "Bridge refunded"
+    : nearStatus === "failed"
+    ? "Bridge failed"
+    : nearStatus === "unknown"
+    ? "Bridge status unavailable, retrying"
+    : null;
+
   return (
     <>
       <TouchableOpacity
@@ -806,11 +826,11 @@ const TransactionCard = ({ item, userPublicKey, isDarkMode, onRefreshTx }) => {
                 <View>
                   <Text style={[styles.type, { color: colors.primaryText, maxWidth: 140 }]}>{transactionType}</Text>
                   <Text style={[styles.date, { color: colors.secondaryText }]}>{item.date}</Text>
-                   {providerLabel==="Aquarius" ? (
+                  {providerLabel === "Aquarius" ? (
                     <Text style={[styles.providerLabel, { color: colors.tint.pro.fg }]}>via {providerLabel}</Text>
-                  ):(
+                  ) : isSwapInvoke && !providerLabel ? (
                     <Text style={[styles.providerLabel, { color: colors.tint.pro.fg }]}>via SoroSwap</Text>
-                  )}
+                  ) : null}
                 </View>
                 <View>
                   {transactionType!=="Deposit Bridge" && (
@@ -825,7 +845,12 @@ const TransactionCard = ({ item, userPublicKey, isDarkMode, onRefreshTx }) => {
                 </View>
               </View>
               {(isBridgeInvoke || isNearIntentPayment) && !isFailed && (
-                <BridgeProgressSteps status={item.success} colors={colors} />
+                <BridgeProgressSteps status={bridgeStepStatus} colors={colors} />
+              )}
+              {nearProblemLabel && !isFailed && (
+                <Text style={[styles.providerLabel, { color: colors.tint.danger?.fg || colors.secondaryText }]}>
+                  {nearProblemLabel}
+                </Text>
               )}
             </View>
           ) : (
@@ -1001,6 +1026,7 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
   const state = useSelector((state) => state);
   const stellarCursorRef = useRef(null);
   const allTransactionsRef = useRef([]);
+  const autoRefreshPendingTxsRef = useRef(null);
 
   const updateStellarCursor = (token) => {
     setStellarCursor(token);
@@ -1064,6 +1090,7 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
       await LocalTxManager.updateTxStatus(state?.wallet?.address, {
         chain: chainSymbol,
         hash: depositAddress,
+        depositMemo,
         status: mappedStatus,
         statusColor,
       });
@@ -1071,8 +1098,11 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
       const updateTransactions = (txList) =>
         txList.map((tx) => {
           const op = tx.operations.records[0];
-          if (tx.id === `wallet_tx_${depositAddress}` && op.txType === "nearIntent") {
+          if (op?.type === "wallet_tx" && op.txType === "nearIntent" && op.hash === depositAddress && sameMemo(op.depositMemo, depositMemo)) {
             return { ...tx, success: mappedStatus, operations: { records: [{ ...op, status: mappedStatus, statusColor }] } };
+          }
+          if (tx.nearIntent && tx.nearIntent.depositAddress === depositAddress && sameMemo(tx.nearIntent.depositMemo, depositMemo)) {
+            return { ...tx, nearIntent: { ...tx.nearIntent, status: mappedStatus, statusColor } };
           }
           return tx;
         });
@@ -1088,35 +1118,47 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
   };
 
   useEffect(() => {
-    const autoRefreshPendingTxs = async () => {
+    const autoRefreshPendingTxs = async (txList) => {
       try {
-        const currentTxs = allTransactionsRef.current;
+        const currentTxs = Array.isArray(txList) ? txList : allTransactionsRef.current;
         if (!currentTxs || !Array.isArray(currentTxs)) return;
 
         const pendingWalletTxs = currentTxs.filter((tx) => {
           const op = tx?.operations?.records?.[0];
           const statusStr = typeof tx?.success === "string" ? tx.success.toLowerCase() : String(tx?.success || "").toLowerCase();
+          const isNearIntent = op?.txType === "nearIntent";
+          const isRefreshable =
+            ["pending", "processing", "process"].includes(statusStr) || (isNearIntent && statusStr === "unknown");
           return (
             op?.type === "wallet_tx" &&
-            ["pending", "processing", "process"].includes(statusStr) &&
-            ((op?.chain && op?.hash) || (op?.txType === "nearIntent" && op?.hash))
+            isRefreshable &&
+            ((op?.chain && op?.hash) || (isNearIntent && op?.hash))
           );
         });
 
-        await Promise.all(
-          pendingWalletTxs.map((tx) => {
+        const pendingMergedNear = currentTxs.filter(
+          (tx) => tx?.nearIntent && NEAR_REFRESHABLE_STATUSES.includes(String(tx.nearIntent.status || "").toLowerCase())
+        );
+
+        await Promise.all([
+          ...pendingWalletTxs.map((tx) => {
             const op = tx.operations.records[0];
             return op.txType === "nearIntent" ? refreshNearIntentTx(op.chain, op.hash, op.depositMemo) : refreshSingleTx(op.chain, op.hash);
-          })
-        );
+          }),
+          ...pendingMergedNear.map(({ nearIntent: n }) => refreshNearIntentTx(n.chain, n.depositAddress, n.depositMemo)),
+        ]);
       } catch (error) {
         console.error("Error inside auto refresh function:", error);
       }
     };
 
+    autoRefreshPendingTxsRef.current = autoRefreshPendingTxs;
     autoRefreshPendingTxs();
-    const intervalId = setInterval(autoRefreshPendingTxs, 15000);
-    return () => clearInterval(intervalId);
+    const intervalId = setInterval(() => autoRefreshPendingTxs(), 15000);
+    return () => {
+      clearInterval(intervalId);
+      autoRefreshPendingTxsRef.current = null;
+    };
   }, []);
 
   const fetchTransactions = async () => {
@@ -1160,18 +1202,42 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
               .filter(Boolean)
           );
 
+          const nearLocalByKey = new Map();
+          for (const tx of walletResponse.data) {
+            if (tx.txType === "nearIntent" && tx.hash && tx.depositMemo) {
+              nearLocalByKey.set(nearIntentKey(tx.hash, tx.depositMemo), tx);
+            }
+          }
+          const mergedNearKeys = new Set();
+          for (const stellarTx of processedTransactions) {
+            const op = stellarTx.operations.records.find((o) => isNearIntentWithdrawal(o));
+            if (!op || !stellarTx.memo || stellarTx.memo === "No memo") continue;
+            const key = nearIntentKey(op.to, stellarTx.memo);
+            const local = nearLocalByKey.get(key);
+            if (!local) continue;
+            stellarTx.nearIntent = {
+              chain: local.chain,
+              depositAddress: local.hash,
+              depositMemo: local.depositMemo,
+              status: local.status,
+              statusColor: local.statusColor,
+            };
+            mergedNearKeys.add(key);
+          }
+
           const filteredWalletTxs = walletResponse.data.filter((tx) => {
             const isCompletedOrApproval = tx.status === "completed" || ["approval", "Approval"].includes(tx.type);
             const isAlreadyInStellar = tx.hash && stellarHashes.has(tx.hash);
             const isPendingInStellar = isAlreadyInStellar && ["pending", "processing", "process"].includes(tx.status?.toLowerCase());
             const isSRBAlreadyOnStellar = tx.chain === "SRB" && stellarInvokeTxIds.has(tx.hash);
-            return !isCompletedOrApproval && !isSRBAlreadyOnStellar && (!isAlreadyInStellar || isPendingInStellar);
+            const isMergedIntoStellarCard = tx.txType === "nearIntent" && mergedNearKeys.has(nearIntentKey(tx.hash, tx.depositMemo));
+            return !isCompletedOrApproval && !isSRBAlreadyOnStellar && !isMergedIntoStellarCard && (!isAlreadyInStellar || isPendingInStellar);
           });
 
           const uniqueWalletTxs = [];
           const seenHashes = new Set();
           filteredWalletTxs.forEach((tx) => {
-            const txHash = tx.hash || `${tx.chain}_${tx.timestamp}`;
+            const txHash = tx.hash ? nearIntentKey(tx.hash, tx.depositMemo) : `${tx.chain}_${tx.timestamp}`;
             if (!seenHashes.has(txHash)) {
               seenHashes.add(txHash);
               uniqueWalletTxs.push(tx);
@@ -1185,7 +1251,7 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
 
             if (!txTimestamp) {
               return {
-                id: `wallet_tx_${tx.hash || Date.now()}`,
+                id: `wallet_tx_${tx.hash || Date.now()}${tx.depositMemo ? `_${tx.depositMemo}` : ""}`,
                 date: `${tx.chain} - ${tx.symbol || "Cross-chain"}`,
                 amount: "0",
                 success: tx.status,
@@ -1219,7 +1285,7 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
             const finalStatusColor = isSRBPending && isOlderThan25Min ? "#de2727ff" : tx.statusColor;
 
             return {
-              id: `wallet_tx_${tx.hash || txTimestamp}`,
+              id: `wallet_tx_${tx.hash || txTimestamp}${tx.depositMemo ? `_${tx.depositMemo}` : ""}`,
               date: txTimestamp ? formatDate(new Date(txTimestamp)) : `${tx.chain} - ${tx.symbol || "Cross-chain"}`,
               amount: "0",
               success: finalStatus,
@@ -1257,6 +1323,8 @@ const StellarTransactionHistory = ({ publicKey, isDarkMode }) => {
       setDisplayedTransactions(initialDisplay);
       setCurrentPage(1);
       setHasMore(allTxs.length > INITIAL_LOAD || lastRecord?.paging_token != null);
+
+      autoRefreshPendingTxsRef.current?.(allTxs);
     } catch (error) {
       console.log("Error fetching transactions:", error);
     } finally {
