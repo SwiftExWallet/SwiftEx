@@ -95,7 +95,7 @@ const RwaTrade = () => {
   const openProgressAfterReview = useRef(false);
   const reqId = useRef(0);
   const lastKey = useRef("");
-  const { orders } = useOrderTracker(wallet, focused);
+  const { orders } = useOrderTracker(wallet, focused, progress && currentId ? { orderId: currentId } : null);
 
   const chain = route ? route.chain : null;
   const asset = group && chain ? group.byChain[chain] : null;
