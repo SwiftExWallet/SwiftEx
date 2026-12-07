@@ -4,12 +4,13 @@ on:
   pull_request:
     branches: [main]
   push:
-    branches: [main]
+    branches: ['**']
   workflow_dispatch:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  # never cancel main runs: their history is what reviewers read
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 permissions:
   contents: read
@@ -24,7 +25,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --legacy-peer-deps
+      - run: npm ci
       - run: npm run test:ci -- --json --outputFile=jest-results.json
       - if: always()
         run: node .github/scripts/jest-summary.js
@@ -36,8 +37,11 @@ jobs:
           if-no-files-found: ignore
 
   pnl-api:
-    # Secrets are unavailable to fork PRs, so skip those.
-    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    # Live API check: main pushes, same-repo PRs and manual runs only (fork PRs get no secrets).
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
@@ -56,7 +60,7 @@ jobs:
         with:
           node-version: 22
           cache: npm
-      - run: npm ci --legacy-peer-deps
+      - run: npm ci
       - run: npm run test:live -- --json --outputFile=jest-results.json
       - if: always()
         run: node .github/scripts/jest-summary.js
