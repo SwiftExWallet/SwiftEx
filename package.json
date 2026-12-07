@@ -7,7 +7,9 @@
     "ios": "react-native run-ios",
     "lint": "eslint .",
     "start": "react-native start",
-    "test": "jest"
+    "test": "jest",
+    "test:ci": "jest --ci --testPathIgnorePatterns \"\\\\.live\\\\.test\\\\.js$\" \"__tests__/App\\\\.test\\\\.tsx$\"",
+    "test:live": "jest --ci --passWithNoTests --testPathPattern \"\\\\.live\\\\.test\\\\.js$\""
   },
   "dependencies": {
     "@aerapass/country-data": "^1.0.5",

@@ -1,0 +1,22 @@
+// Offline stub for `@env` (react-native-dotenv was removed).
+module.exports = {
+  BSC_RPC: "https://example.invalid",
+  MATIC_RPC: "https://example.invalid",
+  ETH_RPC: "https://example.invalid",
+  XRP_RPC: "https://example.invalid",
+  XRP_WS: "https://example.invalid",
+  STELLAR_RPC: "https://example.invalid",
+  STELLAR_EXPERT_URL: "https://example.invalid",
+  SERVER_BACKEND_URL: "https://example.invalid",
+  PROXY_BACKEND_URL: "https://example.invalid",
+  INFURA_RPC: "https://example.invalid",
+  COIN_GECKO_PRICE_URL: "https://example.invalid",
+  ETH_RPC_MAIN_NET: "https://example.invalid",
+  USER_ENV: "test",
+  ONE_TAP_CONTRACT_ADD: "test",
+  ONE_TAP_USDC_ADD: "test",
+  CHALLENGE_OPT_DATA: "test",
+  VPID_KEY: "test",
+  APP_LOCAL_TOKEN: "test",
+  FCM_TOKEN_KEY: "test",
+};
