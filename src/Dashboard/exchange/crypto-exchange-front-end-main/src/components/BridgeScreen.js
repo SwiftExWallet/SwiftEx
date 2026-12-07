@@ -20,18 +20,30 @@ import {useDispatch, useSelector} from 'react-redux';
 import {CHAINS} from '../../../../../utilities/TokenUtils';
 import {
   ENVIRONMENT,
-  STELLAR_USDC_ISSUER,
   STELLAR_URL,
 } from '../../../../constants';
 import {activateStellarAccountFlow} from '../utils/WalletActivationComponent';
 import * as StellarSdk from '@stellar/stellar-sdk/axios';
+import {
+  WALLET_ACTIVATION_FEE_USDC,
+  createActivationRequiredQuote,
+  parseStellarUsdcReady,
+  toNumber,
+  formatBalance,
+  findEvmUsdcBalance,
+  findStellarUsdcBalance,
+  getStepIndex,
+  requiredSourceUsdc as computeRequiredSourceUsdc,
+  hasInsufficientSourceBalance as computeHasInsufficientSourceBalance,
+  isActivationRequiredError,
+  readableError,
+} from './cctpRules';
 
 const {TransactionSigner, StellarSigner} = NativeModules;
 const API_BASE_URL = REACT_APP_HOST;
 const EVM_TO_STELLAR = 'EVM_TO_STELLAR';
 const STELLAR_TO_EVM = 'STELLAR_TO_EVM';
 const BRIDGE_UI_DEMO_MODE = false;
-const WALLET_ACTIVATION_FEE_USDC = '0.91';
 const USDC_IMAGE =
   CHAINS.STR?.bridgeSupportTokens?.find(token => token.symbol === 'USDC')
     ?.logoURI ||
@@ -39,128 +51,15 @@ const USDC_IMAGE =
     ?.logoURI ||
   'https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png';
 
-const createActivationRequiredQuote = ({
-  amount,
-  direction,
-  sourceChain,
-  effectiveFast,
-}) => ({
-  amount,
-  protocolFee: '0',
-  maxFee: '0',
-  minimumReceived: amount,
-  sourceChain,
-  fast: effectiveFast,
-  direction,
-  requiresWalletActivation: true,
-  walletActivationFee: WALLET_ACTIVATION_FEE_USDC,
-});
-
 async function fetchStellarUsdcReady(address) {
   if (!address) return null;
   try {
     const response = await fetch(`${STELLAR_URL.URL}/accounts/${address}`);
-    if (response.status === 404) {
-      return false;
-    }
-    if (!response.ok) {
-      return null;
-    }
-
-    const data = await response.json();
-    const balances = Array.isArray(data?.balances) ? data.balances : [];
-    const configuredIssuer = CHAINS.STR?.bridgeSupportTokens?.find(
-      token => token.symbol === 'USDC',
-    )?.address;
-    const acceptedIssuers = new Set(
-      [configuredIssuer, STELLAR_USDC_ISSUER]
-        .filter(Boolean)
-        .map(issuer => issuer.toLowerCase()),
-    );
-    return balances.some(
-      balance =>
-        balance.asset_code === 'USDC' &&
-        acceptedIssuers.has(balance.asset_issuer?.toLowerCase()),
-    );
+    const data = response.ok ? await response.json() : null;
+    return parseStellarUsdcReady(response.status, data);
   } catch (_) {
     return null;
   }
-}
-
-function toNumber(value) {
-  const next = Number(String(value ?? '').replace(/,/g, ''));
-  return Number.isFinite(next) ? next : 0;
-}
-
-function formatBalance(value) {
-  const next = toNumber(value);
-  if (next === 0) return '0';
-  if (next < 0.000001) return '<0.000001';
-  return next.toFixed(6).replace(/\.?0+$/, '');
-}
-
-function findPortfolioUsdcBalance(portfolio, chainKey, chainMeta) {
-  if (!Array.isArray(portfolio) || !chainKey) return null;
-
-  const usdcAsset = chainMeta?.bridgeSupportTokens?.find(
-    token => token?.symbol === 'USDC',
-  );
-  const usdcAddress = usdcAsset?.address?.toLowerCase();
-  if (!usdcAddress) return null;
-
-  return (
-    portfolio.find(
-      token => token?.contractAddress?.toLowerCase?.() === usdcAddress,
-    ) || null
-  );
-}
-
-function findEvmUsdcBalance(portfolio, chainKey, chainMeta) {
-  if (!Array.isArray(portfolio)) return null;
-
-  const chainLabels = new Set(
-    [chainKey, chainMeta?.symbol, chainMeta?.name, chainMeta?.chainName]
-      .filter(Boolean)
-      .map(value => String(value).toLowerCase()),
-  );
-
-  return (
-    portfolio.find(
-      token =>
-        token?.symbol === 'USDC' &&
-        chainLabels.has(String(token?.chain || '').toLowerCase()),
-    ) || null
-  );
-}
-
-function findStellarUsdcBalance(assetData, portfolio) {
-  const usdcAddresses = new Set(
-    [
-      CHAINS.STR?.bridgeSupportTokens?.find(token => token?.symbol === 'USDC')
-        ?.address,
-      STELLAR_USDC_ISSUER,
-    ]
-      .filter(Boolean)
-      .map(address => address.toLowerCase()),
-  );
-  const assetBalance = Array.isArray(assetData)
-    ? assetData.find(
-        asset =>
-          usdcAddresses.has(asset?.asset_issuer?.toLowerCase?.()) ||
-          usdcAddresses.has(asset?.contractAddress?.toLowerCase?.()) ||
-          (asset?.symbol === 'USDC' &&
-            Boolean(asset?.asset_issuer || asset?.contractAddress)),
-      )
-    : null;
-  if (assetBalance) return assetBalance;
-
-  return (
-    findPortfolioUsdcBalance(portfolio, 'STR', CHAINS.STR) ||
-    portfolio?.find?.(
-      token => token?.symbol === 'USDC' && Boolean(token?.contractAddress),
-    ) ||
-    null
-  );
 }
 
 const IS_TESTNET = ENVIRONMENT === 'TESTNET';
@@ -279,28 +178,6 @@ const STEPS = [
   {key: 'attest', label: 'Attestation'},
   {key: 'destination', label: 'Destination tx'},
 ];
-
-function getStepIndex(status) {
-  if (!status) return -1;
-  if (
-    [
-      'APPROVAL_SIGNATURE_REQUIRED',
-      'APPROVAL_PENDING',
-      'BRIDGE_SIGNATURE_REQUIRED',
-      'BURN_SIGNATURE_REQUIRED',
-      'STELLAR_APPROVAL_SIGNATURE_REQUIRED',
-      'STELLAR_APPROVAL_PENDING',
-      'SOURCE_PENDING',
-      'STELLAR_SIGNATURE_REQUIRED',
-    ].includes(status)
-  )
-    return 0;
-  if (status === 'ATTESTATION_PENDING') return 1;
-  if (['MINT_SIGNATURE_REQUIRED', 'DESTINATION_PENDING'].includes(status))
-    return 2;
-  if (status === 'COMPLETED') return 3;
-  return -1;
-}
 
 async function bridgeAuthHeaders() {
   const deviceToken = await getToken();
@@ -726,40 +603,16 @@ export default function BridgeScreen({directionEnable}) {
     ? findStellarUsdcBalance(stellarAssetData, portfolio)
     : findEvmUsdcBalance(portfolio, sourcePortfolioChainKey, sourceChainMeta);
   const selectedUsdcBalance = toNumber(selectedUsdcBalanceToken?.balance);
-  const requiredSourceUsdc = quote
-    ? toNumber(quote.amount || amount) +
-      (quote.requiresWalletActivation || shouldShowActivationFee
-        ? toNumber(quote.walletActivationFee || WALLET_ACTIVATION_FEE_USDC)
-        : 0)
-    : toNumber(amount);
-  const hasInsufficientSourceBalance =
-    !!quote &&
-    requiredSourceUsdc > 0 &&
-    selectedUsdcBalance < requiredSourceUsdc;
-
-  const isActivationRequiredError = useCallback(value => {
-    const raw = value?.message || String(value || '');
-    return /trustline|wallet.*activated|wallet.*activation|does not have USDC/i.test(
-      raw,
-    );
-  }, []);
-
-  const readableError = useCallback(value => {
-    const raw = value?.message || String(value || 'Request failed');
-    if (
-      /trustline|wallet.*activated|wallet.*activation|does not have USDC/i.test(
-        raw,
-      )
-    )
-      return 'Stellar wallet needs activation and USDC trustline setup before receiving CCTP USDC.';
-    if (/not enough allowance|allowance to spend|allowance/i.test(raw))
-      return 'Stellar USDC approval required. Approve the Token Messenger to spend this USDC amount, then start the bridge again.';
-    if (/estimateGas|execution reverted|missing revert data/i.test(raw))
-      return 'Bridge router rejected this transaction. Check the selected chain, USDC balance, approval, and try a fresh quote.';
-    if (/network|fetch failed|timeout/i.test(raw))
-      return 'Network request failed. Check your connection and try again.';
-    return raw;
-  }, []);
+  const requiredSourceUsdc = computeRequiredSourceUsdc({
+    quote,
+    amount,
+    shouldShowActivationFee,
+  });
+  const hasInsufficientSourceBalance = computeHasInsufficientSourceBalance({
+    quote,
+    required: requiredSourceUsdc,
+    balance: selectedUsdcBalance,
+  });
 
   const validateWallets = useCallback(() => {
     if (!evmAddress) {
@@ -1032,8 +885,6 @@ export default function BridgeScreen({directionEnable}) {
       effectiveFast,
       evmAddress,
       isReverse,
-      isActivationRequiredError,
-      readableError,
       shouldShowActivationFee,
       sourceChain,
       stellarAddress,
@@ -1187,10 +1038,8 @@ export default function BridgeScreen({directionEnable}) {
       effectiveFast,
       evmAddress,
       isReverse,
-      isActivationRequiredError,
       hasInsufficientSourceBalance,
       quote,
-      readableError,
       requiredSourceUsdc,
       runActivationFlow,
       runDemoBridgeFlow,
@@ -1306,7 +1155,7 @@ export default function BridgeScreen({directionEnable}) {
         setSigningInProgress(false);
       }
     },
-    [readableError, signEvm, signStellar],
+    [signEvm, signStellar],
   );
 
   useEffect(() => {
