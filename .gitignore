@@ -81,3 +81,9 @@ yarn-error.log
 postman-*.json*.postman_collection.json
 postman-*.json
 jest-results.json
+
+# local secrets (public repo)
+.env
+.env.*
+!.env.example
+GoogleService-Info.plist

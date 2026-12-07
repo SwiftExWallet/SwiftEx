@@ -9,7 +9,7 @@ on:
 
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -57,4 +57,12 @@ jobs:
           node-version: 22
           cache: npm
       - run: npm ci --legacy-peer-deps
-      - run: npm run test:live
+      - run: npm run test:live -- --json --outputFile=jest-results.json
+      - if: always()
+        run: node .github/scripts/jest-summary.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnl-results
+          path: jest-results.json
+          if-no-files-found: ignore

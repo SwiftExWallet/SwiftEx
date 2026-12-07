@@ -23,7 +23,7 @@ const getPnl = async address => {
 };
 
 run('FIFO cost basis: live /pnl API', () => {
-  test('OK: /pnl returns success with a non-empty data object', async () => {
+  test('OK: /pnl returns a non-empty PnL object', async () => {
     const { res, body } = await getPnl(ADDRESS);
     // raw body is the PnL object itself; the app's {success,data} wrapper comes from apiHelper
     expect(res.status).toBe(200);
