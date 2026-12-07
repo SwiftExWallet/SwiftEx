@@ -79,4 +79,5 @@ yarn-error.log
 .env*.postman_collection.json
 *.postman_environment.json
 postman-*.json*.postman_collection.json
-postman-*.jsonjest-results.json
+postman-*.json
+jest-results.json

@@ -12,18 +12,27 @@ try {
 }
 const groups = {};
 let other = 0;
+const counts = {};
+const broken = [];
 for (const f of r.testResults || []) {
+  if (f.status === 'failed' && !(f.assertionResults || []).length) broken.push(String(f.name).replace(process.cwd() + '/', ''));
   for (const a of f.assertionResults || []) {
     const area = (a.ancestorTitles[0] || '').split(':')[0].trim();
+    counts[area] = (counts[area] || 0) + 1;
     if (a.title.startsWith('FAIL:')) (groups[area] = groups[area] || []).push(a);
     else if (!AREAS.includes(area)) other++;
   }
 }
 write('### Test results\n');
-write(`**${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped** across ${r.numTotalTestSuites} suites\n`);
+write(`**${r.numPassedTests} passed, ${r.numFailedTests} failed, ${r.numPendingTests} skipped** across ${r.numTotalTestSuites} suites${r.numFailedTestSuites > 0 ? `, ${r.numFailedTestSuites} suites failed to run` : ''}\n`);
+if (broken.length) {
+  write('#### Suites that failed to run\n');
+  for (const b of broken) write(`- ❌ ${b}`);
+  write('');
+}
 for (const [area, tests] of Object.entries(groups)) {
   const ok = tests.filter(t => t.status === 'passed').length;
-  write(`<details><summary>${area} (${ok}/${tests.length} FAIL: scenarios pass)</summary>\n`);
+  write(`<details><summary>${area} — ${counts[area]} tests, ${tests.length} failure scenarios (${ok} pass)</summary>\n`);
   for (const t of tests) write(`- ${t.status === 'passed' ? '✅' : '❌'} ${t.title}`);
   write('\n</details>\n');
 }
