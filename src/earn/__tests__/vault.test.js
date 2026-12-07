@@ -99,10 +99,12 @@ describe('Vault: buildDeposit', () => {
     mockFake.getAccount.mockRejectedValue(new Error('404'));
     await expect(svc.buildDeposit(vault, user, 100n)).rejects.toThrow('not activated on this network');
   });
-  test('FAIL: missing RPC URL -> "Soroban RPC URL missing"', async () => {
-    // buildDeposit masks this as "not activated"/"unreachable" (loadAccount and allSettled swallow it), so assert via waitForTx
+  test('FAIL: missing RPC URL -> deposit reports "not activated", known quirk unchanged', async () => {
+    // loadAccount swallows the getRpc error, so the user sees a misleading message; pinned, not endorsed
     mockEnv.rpcUrl = '';
-    await expect(svc.waitForTx('h')).rejects.toThrow('Soroban RPC URL missing');
+    await expect(svc.buildDeposit(vault, user, 100n)).rejects.toThrow(
+      'Your Stellar account is not activated on this network. Fund it with XLM first.',
+    );
   });
   test('OK: min shares = expected times 9950/10000', async () => {
     const r = await svc.buildDeposit(vault, user, 2000n);
@@ -157,6 +159,10 @@ describe('Vault: waitForTx', () => {
     const p = expect(svc.waitForTx('h')).rejects.toThrow('Transaction failed on-chain.');
     await jest.advanceTimersByTimeAsync(3000);
     await p;
+  });
+  test('FAIL: missing RPC URL -> "Soroban RPC URL missing"', async () => {
+    mockEnv.rpcUrl = '';
+    await expect(svc.waitForTx('h')).rejects.toThrow('Soroban RPC URL missing');
   });
   test('FAIL: never confirms -> "Confirmation timed out"', async () => {
     const p = expect(svc.waitForTx('h', 3)).rejects.toThrow('Confirmation timed out');
