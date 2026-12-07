@@ -25,13 +25,14 @@ const getPnl = async address => {
 run('FIFO cost basis: live /pnl API', () => {
   test('OK: /pnl returns success with a non-empty data object', async () => {
     const { res, body } = await getPnl(ADDRESS);
+    // raw body is the PnL object itself; the app's {success,data} wrapper comes from apiHelper
     expect(res.status).toBe(200);
-    expect(body.success).toBe(true);
-    expect(Object.keys(body.data).length).toBeGreaterThan(0);
+    expect(body && typeof body === 'object' && !Array.isArray(body)).toBe(true);
+    expect(Object.keys(body).length).toBeGreaterThan(0);
   }, 35000);
 
   test('FAIL: invalid address -> no successful data', async () => {
-    const { body } = await getPnl('NOT_A_STELLAR_ADDRESS');
-    expect(!(body.success === true && body.data)).toBe(true);
+    const { res, body } = await getPnl('NOT_A_STELLAR_ADDRESS');
+    expect(res.status < 200 || res.status > 299 || Object.keys(body).length === 0).toBe(true);
   }, 35000);
 });
