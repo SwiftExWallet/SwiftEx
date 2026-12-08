@@ -5,6 +5,8 @@ import Icon from "../../icon";
 import { Step, hhmm, shortHash } from "./WithdrawStatusCard";
 import { useAppActive } from "../hooks/useAppActive";
 import { chainById, txUrl, displayName, DEFAULT_CHAIN_ID } from "../api/asterAssets";
+import { isStellarRecord } from "../stellar/stellarDepositState";
+import StellarDepositStatusCard from "./StellarDepositStatusCard";
 
 // Deposit progress, same look as the withdraw card:
 // Approve USDT (only if needed) -> Deposit sent -> Confirmed on BSC -> Credited in Perps.
@@ -57,7 +59,7 @@ const AddressLink = ({ theme, address, chain }) =>
 
 const UNKNOWN_TEXT = "Status unknown — don't deposit again yet. Check your wallet or the explorer.";
 
-const DepositStatusCard = ({ theme, record }) => {
+const ChainDepositStatusCard = ({ theme, record }) => {
   const appActive = useAppActive();
   const chain = chainById(record.chainId || DEFAULT_CHAIN_ID);
   const tok = displayName(record.asset || "USDT");
@@ -185,6 +187,10 @@ const DepositStatusCard = ({ theme, record }) => {
     </View>
   );
 };
+
+// Stellar -> Perps deposits (record.source === "stellar") have their own steps.
+const DepositStatusCard = ({ theme, record }) =>
+  isStellarRecord(record) ? <StellarDepositStatusCard theme={theme} record={record} /> : <ChainDepositStatusCard theme={theme} record={record} />;
 
 export default DepositStatusCard;
 

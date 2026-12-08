@@ -3,6 +3,7 @@ import { View, Text, TouchableOpacity, StyleSheet, ActivityIndicator, Linking } 
 import Clipboard from "@react-native-clipboard/clipboard";
 import Icon from "../../icon";
 import { chainById, txUrl, displayName, DEFAULT_CHAIN_ID } from "../api/asterAssets";
+import { stellarWithdrawStage } from "../stellar/stellarWithdraw";
 
 // Withdraw progress: Requested -> Processing -> Sent on BSC -> Received in wallet.
 // Neutral colors; green only when the funds are in the wallet, red only if Aster reports a failure.
@@ -60,7 +61,85 @@ export const Step = ({ theme, label, sub, state, time, last, extra }) => {
   );
 };
 
-const WithdrawStatusCard = ({ theme, tracking }) => {
+// Withdraw to the wallet's Stellar address (tracking.destination === "stellar"):
+// Aster paid out (to the SwiftEx withdraw contract on Arbitrum) -> Sent to Stellar -> Received.
+const StellarWithdrawStatusCard = ({ theme, tracking }) => {
+  const stage = stellarWithdrawStage(tracking);
+  const failed = stage === "failed";
+  const received = stage === "received";
+  const sent = received || stage === "sent";
+  const paid = sent || stage === "paid";
+  const steps = [
+    { label: "Requested", sub: "Signed with your wallet", state: "done", time: hhmm(tracking.requestedAt) },
+    {
+      label: "Aster paid out",
+      sub: paid ? "USDC sent to the SwiftEx withdraw contract on Arbitrum" : "Aster is preparing the transfer",
+      state: paid ? "done" : failed ? "failed" : "active",
+      time: hhmm(tracking.sentAt),
+    },
+    {
+      label: "Sent to Stellar",
+      sub: sent ? "Bridged by Circle to your Stellar wallet" : paid ? "SwiftEx relayer is sending it to Stellar" : "",
+      state: sent ? "done" : paid ? "active" : "todo",
+      time: hhmm(tracking.stellarSentAt),
+    },
+    {
+      label: "Received in your Stellar wallet",
+      sub: received ? `${tracking.receive} USDC added` : tracking.slow ? "Taking longer than usual. Your funds are safe." : "",
+      state: received ? "success" : "todo",
+      time: hhmm(tracking.receivedAt),
+    },
+  ];
+  if (failed) {
+    steps.splice(paid ? 3 : 1, steps.length, {
+      label: "Withdrawal failed",
+      sub: (tracking.failed && tracking.failed.text) || "It didn't complete. Your USDC stays in Perps.",
+      state: "failed",
+      time: "",
+    });
+  }
+  const title = received ? "Withdrawal complete" : failed ? "Withdrawal failed" : "Withdrawal in progress";
+  const titleColor = received ? theme.success : failed ? theme.fail : theme.headingTx;
+  return (
+    <View style={[styles.card, { backgroundColor: theme.cardBg }]}>
+      <View style={styles.header}>
+        <Icon type="ionicon" name={received ? "checkmark-done-circle" : failed ? "alert-circle" : "arrow-up-circle-outline"} size={28} color={titleColor} />
+        <View style={styles.headerText}>
+          <Text style={[styles.title, { color: titleColor }]}>{title}</Text>
+          <Text style={[styles.subtitle, { color: theme.inactiveTx }]}>{tracking.amount} USDC to your Stellar wallet</Text>
+        </View>
+      </View>
+      <View style={styles.amounts}>
+        <View style={styles.amountCol}>
+          <Text style={[styles.amountLabel, { color: theme.inactiveTx }]}>Amount</Text>
+          <Text style={[styles.amountValue, { color: theme.headingTx }]}>{tracking.amount} USDC</Text>
+        </View>
+        <View style={styles.amountCol}>
+          <Text style={[styles.amountLabel, { color: theme.inactiveTx }]}>Fees (max)</Text>
+          <Text style={[styles.amountValue, { color: theme.headingTx }]}>{tracking.fee} USDC</Text>
+        </View>
+        <View style={styles.amountCol}>
+          <Text style={[styles.amountLabel, { color: theme.inactiveTx }]}>You receive</Text>
+          <Text style={[styles.amountValue, { color: theme.headingTx }]}>~{tracking.receive} USDC</Text>
+        </View>
+      </View>
+      <View style={styles.steps}>
+        {steps.map((s, i) => (
+          <Step key={s.label} theme={theme} {...s} last={i === steps.length - 1} />
+        ))}
+      </View>
+    </View>
+  );
+};
+
+const WithdrawStatusCard = ({ theme, tracking }) =>
+  tracking && tracking.destination === "stellar" ? (
+    <StellarWithdrawStatusCard theme={theme} tracking={tracking} />
+  ) : (
+    <ChainWithdrawStatusCard theme={theme} tracking={tracking} />
+  );
+
+const ChainWithdrawStatusCard = ({ theme, tracking }) => {
   const { amount, fee, receive, txHash, failed } = tracking;
   const tok = displayName(tracking.asset || "USDT");
   const chain = chainById(tracking.chainId || DEFAULT_CHAIN_ID);

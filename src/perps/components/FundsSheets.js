@@ -39,6 +39,8 @@ import { gt, isPositive, sub, min as dMin, lte, toPlain, floorToStep, cleanAmoun
 import { formatNumber, formatAmount } from "../utils/format";
 import { friendlyAsterError } from "../utils/asterErrors";
 import { PERPS_NETWORK } from "../network";
+import { isStellarFundsOn } from "../stellar/stellarDeposit";
+import { StellarDepositPanel, StellarWithdrawPanel } from "./StellarFunds";
 
 
 const short = (a) => (a ? `${a.slice(0, 6)}…${a.slice(-4)}` : "");
@@ -154,6 +156,7 @@ export const DepositSheet = ({ visible, onClose, theme, user, perpsBalance, mult
   const [contErr, setContErr] = useState(null);
   const [continuing, setContinuing] = useState(false);
   const [startErr, setStartErr] = useState(null); // deposit blocked (earlier tx still confirming…)
+  const [stellarSel, setStellarSel] = useState(false); // "Stellar (USDC)" source (dev flag only)
   const estSeq = useRef(0);
   const mounted = useRef(true);
   useEffect(() => {
@@ -327,6 +330,44 @@ export const DepositSheet = ({ visible, onClose, theme, user, perpsBalance, mult
   const ratio = asset ? collateralRatio(lists, asset.name) : null;
   const nat = chain.native;
   const stepsText = plan ? (plan.needsApprove ? `${plan.approves.length + 1} steps · approve + deposit` : "1 step · deposit") : "—";
+  const stellarOn = isStellarFundsOn();
+  const networkChips = (
+    <View style={styles.chips}>
+      {PERPS_CHAINS.map((c) => (
+        <Chip
+          key={c.chainId}
+          theme={theme}
+          label={c.name}
+          active={!stellarSel && c.chainId === chainId}
+          onPress={() => {
+            setStellarSel(false);
+            setChainId(c.chainId);
+            setAmount("");
+          }}
+        />
+      ))}
+      {stellarOn ? (
+        <Chip
+          theme={theme}
+          label="Stellar (USDC)"
+          active={stellarSel}
+          onPress={() => {
+            setStellarSel(true);
+            setAmount("");
+          }}
+        />
+      ) : null}
+    </View>
+  );
+  if (stellarOn && stellarSel) {
+    return (
+      <Sheet visible={visible} onClose={close} busy={false} theme={theme} title="Deposit">
+        <Label theme={theme}>Network</Label>
+        {networkChips}
+        <StellarDepositPanel theme={theme} user={user} ui={{ Row, AmountInput, PrimaryButton, Label }} onClose={close} />
+      </Sheet>
+    );
+  }
   return (
     <Sheet visible={visible} onClose={close} busy={starting} theme={theme} title="Deposit">
       <Text style={[styles.note, { color: theme.inactiveTx }]}>
@@ -337,20 +378,7 @@ export const DepositSheet = ({ visible, onClose, theme, user, perpsBalance, mult
       {!reviewing ? (
         <>
           <Label theme={theme}>Network</Label>
-          <View style={styles.chips}>
-            {PERPS_CHAINS.map((c) => (
-              <Chip
-                key={c.chainId}
-                theme={theme}
-                label={c.name}
-                active={c.chainId === chainId}
-                onPress={() => {
-                  setChainId(c.chainId);
-                  setAmount("");
-                }}
-              />
-            ))}
-          </View>
+          {networkChips}
           <Label theme={theme}>Asset</Label>
           {!lists ? (
             <ActivityIndicator style={styles.pad} color={theme.buttonColor} />
@@ -502,6 +530,7 @@ export const WithdrawSheet = ({ visible, onClose, theme, agent, user, available,
   const [reviewing, setReviewing] = useState(false);
   const [sending, setSending] = useState(false);
   const [error, setError] = useState(null);
+  const [stellarSel, setStellarSel] = useState(false); // "Stellar wallet (USDC)" destination (dev flag only)
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -555,6 +584,9 @@ export const WithdrawSheet = ({ visible, onClose, theme, agent, user, available,
   const maxAllowed = ch ? (opt.asset === "USDT" && available !== null && available !== undefined ? dMin(ch.max, available) : ch.max) : null;
   const receive = fee !== null && isPositive(amount) && gt(amount, fee) ? sub(amount, fee) : null;
   const tok = opt ? displayName(opt.asset) : "USDT";
+  const stellarWOn = isStellarFundsOn();
+  const usdcArbOpt = stellarWOn ? (options || []).find((o) => o.asset === "USDC") : null;
+  const usdcArb = usdcArbOpt ? usdcArbOpt.chains.find((c) => c.chainId === 42161) || null : null;
 
   let inline = null;
   if (amount && !isPositive(amount)) inline = "Enter an amount";
@@ -624,6 +656,45 @@ export const WithdrawSheet = ({ visible, onClose, theme, agent, user, available,
     );
   }
 
+  const wNetworkChips = (
+    <View style={styles.chips}>
+      {chainOpts.map((c) => (
+        <Chip
+          key={c.chainId}
+          theme={theme}
+          label={chainById(c.chainId).name}
+          active={!stellarSel && ch && c.chainId === ch.chainId}
+          disabled={!gt(c.max, c.fee)}
+          onPress={() => {
+            setStellarSel(false);
+            setChainId(c.chainId);
+            setAmount("");
+          }}
+        />
+      ))}
+      {stellarWOn ? (
+        <Chip
+          theme={theme}
+          label="Stellar wallet (USDC)"
+          active={stellarSel}
+          onPress={() => {
+            setStellarSel(true);
+            setAmount("");
+          }}
+        />
+      ) : null}
+    </View>
+  );
+  if (stellarWOn && stellarSel) {
+    return (
+      <Sheet visible={visible} onClose={close} busy={false} theme={theme} title="Withdraw">
+        <Text style={[styles.note, { color: theme.inactiveTx }]}>From your Perps USDC to your own Stellar wallet.</Text>
+        <Label theme={theme}>Network</Label>
+        {wNetworkChips}
+        <StellarWithdrawPanel theme={theme} ui={{ Row, AmountInput, PrimaryButton }} usdcOpt={usdcArb} />
+      </Sheet>
+    );
+  }
   return (
     <Sheet visible={visible} onClose={close} busy={sending} theme={theme} title="Withdraw">
       <Text style={[styles.note, { color: theme.inactiveTx }]}>From your Perps balance to your own wallet.</Text>
@@ -652,21 +723,7 @@ export const WithdrawSheet = ({ visible, onClose, theme, agent, user, available,
           {opt ? (
             <>
               <Label theme={theme}>Network</Label>
-              <View style={styles.chips}>
-                {chainOpts.map((c) => (
-                  <Chip
-                    key={c.chainId}
-                    theme={theme}
-                    label={chainById(c.chainId).name}
-                    active={ch && c.chainId === ch.chainId}
-                    disabled={!gt(c.max, c.fee)}
-                    onPress={() => {
-                      setChainId(c.chainId);
-                      setAmount("");
-                    }}
-                  />
-                ))}
-              </View>
+              {wNetworkChips}
               {chainOpts.some((c) => !gt(c.max, c.fee)) ? (
                 <Text style={[styles.note, { color: theme.inactiveTx }]}>
                   Greyed-out networks don't have enough {tok} available on Aster right now.
