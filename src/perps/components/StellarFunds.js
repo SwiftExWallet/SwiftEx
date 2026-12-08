@@ -261,7 +261,16 @@ export const StellarDepositPanel = ({ theme, user, ui, onClose }) => {
           </TouchableOpacity>
         </>
       ) : (
-        <PrimaryButton theme={theme} label="Review" onPress={doReview} busy={phase === "preparing"} disabled={!funds || !amount || !!inline || !quote || !user} />
+        <>
+          <PrimaryButton theme={theme} label="Review" onPress={doReview} busy={phase === "preparing"} disabled={!funds || !amount || !!inline || !quote || !user} />
+          <DevPreview
+            theme={theme}
+            render={(stage) => {
+              const pq = quote && !inline ? quote : quoteStellarDeposit({ amount: "2", feeBps });
+              return <DepositStatusCard theme={theme} record={previewDepositRecord(stage, { user, stellarUser, amount: pq.amount, receiveMin: pq.receiveMin, receiveMax: pq.receiveMax })} />;
+            }}
+          />
+        </>
       )}
     </View>
   );

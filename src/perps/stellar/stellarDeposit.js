@@ -285,7 +285,8 @@ export const prepareStellarDeposit = async ({ stellarUser, evmUser, quote }) => 
 };
 
 // The tx hash is known before sending (so a relaunch can always find the tx, or prove it never ran).
-export const stellarTxHash = (xdrStr) => StellarSdk.TransactionBuilder.fromXDR(xdrStr, net()).hash().toString("hex");
+// SDK v17 returns a Uint8Array here (its toString("hex") is NOT hex), so go through Buffer.
+export const stellarTxHash = (xdrStr) => Buffer.from(StellarSdk.TransactionBuilder.fromXDR(xdrStr, net()).hash()).toString("hex");
 
 // Sign with the wallet's Stellar key (app signer, PIN/biometric). Returns the signed XDR (never log it).
 // earn/service (and the native signer behind it) is loaded lazily so this module stays importable

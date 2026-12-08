@@ -201,7 +201,9 @@ describe("prepare = simulateTransaction (no submit)", () => {
 
   test("tx hash is computable before sending", () => {
     const tx = D.buildBridgeTx({ account: new StellarSdk.Account(G, "100"), networkPassphrase: StellarSdk.Networks.PUBLIC, quote: D.quoteStellarDeposit({ amount: "2" }), stellarUser: G, evmUser: EVM });
-    expect(D.stellarTxHash(tx.toXDR())).toBe(tx.hash().toString("hex"));
+    const h = D.stellarTxHash(tx.toXDR());
+    expect(h).toMatch(/^[0-9a-f]{64}$/);
+    expect(h).toBe(Buffer.from(tx.hash()).toString("hex"));
   });
 });
 

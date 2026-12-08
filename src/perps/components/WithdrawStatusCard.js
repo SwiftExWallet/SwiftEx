@@ -85,8 +85,8 @@ const StellarWithdrawStatusCard = ({ theme, tracking }) => {
     },
     {
       label: "Received in your Stellar wallet",
-      sub: received ? `${tracking.receive} USDC added` : tracking.slow ? "Taking longer than usual. Your funds are safe." : "",
-      state: received ? "success" : "todo",
+      sub: received ? `${tracking.receive} USDC added` : tracking.slow ? "Taking longer than usual. Your funds are safe." : sent ? "Waiting for it to arrive on Stellar" : "",
+      state: received ? "success" : sent ? "active" : "todo",
       time: hhmm(tracking.receivedAt),
     },
   ];
