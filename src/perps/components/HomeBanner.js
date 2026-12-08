@@ -2,7 +2,9 @@ import React, { useEffect, useState } from "react";
 import { View, Text, TouchableOpacity, StyleSheet } from "react-native";
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import Icon from "../../icon";
-import { getCachedMarketMeta } from "../api/asterPublic";
+import { getCachedMarketMeta, getCachedTicker, cacheTicker } from "../api/asterPublic";
+import { readCache } from "../hooks/useAsterMarkets";
+import { XLM_PERP_SYMBOL, XLM_CARD_PRICE_MAX_AGE_MS, xlmCardSubtitle } from "../utils/homeXlmCard";
 import { perpsStoreKey } from "../network";
 import { perpsBannerSubtitle } from "../utils/positionFocus";
 
@@ -73,6 +75,58 @@ export const PerpsBanner = ({ theme, onPress }) => {
     />
   );
 };
+
+// Home "Trade XLM Perps" card data. No network request and no timer of its own: it reads what
+// Perps already keeps — the in-memory market rules + live tickers (kept fresh by the Perps
+// screens), else the saved market list for this network (perps_markets_cache[_testnet]).
+// Re-read each time the home screen gets focus. A price is shown only if it is at most
+// XLM_CARD_PRICE_MAX_AGE_MS old, otherwise the plain subtitle. `enabled` false (Perps off / not allowed):
+// no storage read at all.
+export const useXlmPerpCard = (refreshKey, enabled) => {
+  const read = () => ({
+    markets: getCachedMarketMeta(),
+    ticker: getCachedTicker(XLM_PERP_SYMBOL, XLM_CARD_PRICE_MAX_AGE_MS),
+  });
+  const [state, setState] = useState(read);
+  useEffect(() => {
+    let cancelled = false;
+    const now = read();
+    setState(now);
+    if (enabled && !now.markets) {
+      readCache()
+        .then((saved) => {
+          if (cancelled || !saved) return;
+          const row = saved.markets.find((m) => m && m.symbol === XLM_PERP_SYMBOL);
+          if (row) cacheTicker(row, Number(saved.fetchedAt) || 0); // stale rows stay hidden
+          setState({ markets: saved.markets, ticker: getCachedTicker(XLM_PERP_SYMBOL, XLM_CARD_PRICE_MAX_AGE_MS) });
+        })
+        .catch(() => {});
+    }
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [refreshKey, enabled]);
+  const meta = Array.isArray(state.markets)
+    ? state.markets.find((m) => m && m.symbol === XLM_PERP_SYMBOL)
+    : state.markets && state.markets[XLM_PERP_SYMBOL];
+  return {
+    markets: state.markets,
+    subtitle: xlmCardSubtitle(state.ticker, meta && meta.tickSize),
+  };
+};
+
+// Home "Trade XLM Perps" card. MyHeader2 decides visibility (xlmCardVisible).
+export const XlmPerpBanner = ({ theme, subtitle, onPress }) => (
+  <HomeBanner
+    theme={theme}
+    title="Trade XLM Perps"
+    subtitle={subtitle}
+    icon="trending-up"
+    iconType="material"
+    onPress={onPress}
+  />
+);
 
 const styles = StyleSheet.create({
   card: {

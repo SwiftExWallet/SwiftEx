@@ -37,7 +37,8 @@ import CustomInfoProvider from "./exchange/crypto-exchange-front-end-main/src/co
 import { colors } from "../Screens/ThemeColorsConfig";
 import { PERPS_ENABLED } from "../perps/config";
 import { usePerpsAvailability } from "../perps/usePerpsAvailability";
-import HomeBanner, { PerpsBanner } from "../perps/components/HomeBanner";
+import HomeBanner, { PerpsBanner, XlmPerpBanner, useXlmPerpCard } from "../perps/components/HomeBanner";
+import { xlmCardVisible, XLM_PERP_SYMBOL } from "../perps/utils/homeXlmCard";
 import SplitFlapText from "./reusables/SplitFlapText";
 import { ENVIRONMENT } from "./constants";
 import { alert as showToast } from "./reusables/Toasts";
@@ -73,6 +74,8 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
   const fadeAnim = useRef(new Animated.Value(0)).current;
   const isFocused = useIsFocused();
   const { perpsVisible } = usePerpsAvailability(isFocused);
+  const xlmCard = useXlmPerpCard(isFocused, PERPS_ENABLED && perpsVisible);
+  const showXlmCard = xlmCardVisible({ perpsEnabled: PERPS_ENABLED, perpsVisible, markets: xlmCard.markets });
 
   if (Platform.OS === "android") {
     if (UIManager.setLayoutAnimationEnabledExperimental) {
@@ -617,6 +620,13 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
             <InvestmentChart />
             {PERPS_ENABLED && perpsVisible && (
                   <PerpsBanner theme={theme} onPress={() => navigation.navigate("Perps")} />
+                )}
+            {showXlmCard && (
+                  <XlmPerpBanner
+                    theme={theme}
+                    subtitle={xlmCard.subtitle}
+                    onPress={() => navigation.navigate("PerpsMarket", { symbol: XLM_PERP_SYMBOL })}
+                  />
                 )}
                 <HomeBanner
                   theme={theme}
