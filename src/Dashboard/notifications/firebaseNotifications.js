@@ -15,6 +15,7 @@ import { GetWalletTokens, CHAINS } from '../../utilities/TokenUtils'
 import { getAssetId } from '../../utilities/TokenManageHook'
 import { MULTICHAIN_PORTFOLIO, PORTFOLIO_CONFIG } from '../../components/Redux/actions/type'
 import { notePerpsAlertOpened } from '../../perps/alerts/notificationRoute'
+import { scopedKey } from "../../utilities/networkScope";
 
 
 const copyToClipboard = (text) => {
@@ -38,7 +39,7 @@ const refreshPortfolioOnNotification = async (source) => {
       return;
     }
 
-    const storageKey = `${evmAddress}_${stellarAddress}`;
+    const storageKey = scopedKey(`${evmAddress}_${stellarAddress}`);
     const stored = await AsyncStorage.getItem(storageKey);
     const savedTokens = stored ? JSON.parse(stored) : [];
     const savedMap = new Map(savedTokens.map((t) => [getAssetId(t), t]));

@@ -302,9 +302,17 @@ function getStepIndex(status) {
   return -1;
 }
 
-async function bridgeAuthHeaders() {
+function bridgeSourceWallet(transfer) {
+  if (!transfer) return undefined;
+  return transfer.direction === STELLAR_TO_EVM
+    ? transfer.stellarAddress
+    : transfer.evmAddress;
+}
+
+async function bridgeAuthHeaders(walletAddressOverride) {
   const deviceToken = await getToken();
-  const walletAddress = store.getState()?.wallet?.address;
+  const walletAddress =
+    walletAddressOverride || store.getState()?.wallet?.address;
   return {
     ...(deviceToken
       ? {
@@ -317,12 +325,13 @@ async function bridgeAuthHeaders() {
 }
 
 async function apiRequest(path, options = {}) {
+  const {walletAddress, ...fetchOptions} = options;
   const response = await fetch(`${API_BASE_URL}/v1${path}`, {
-    ...options,
+    ...fetchOptions,
     headers: {
       'Content-Type': 'application/json',
-      ...(await bridgeAuthHeaders()),
-      ...(options.headers || {}),
+      ...(await bridgeAuthHeaders(walletAddress)),
+      ...(fetchOptions.headers || {}),
     },
   });
   let data = null;
@@ -979,6 +988,7 @@ export default function BridgeScreen({directionEnable}) {
       try {
         const result = await apiRequest('/bridge/quote', {
           method: 'POST',
+          walletAddress: isReverse ? stellarAddress : evmAddress,
           body: JSON.stringify({
             evmAddress,
             stellarAddress,
@@ -1118,6 +1128,7 @@ export default function BridgeScreen({directionEnable}) {
         setMessage('Creating bridge transfer...');
         const result = await apiRequest('/bridge', {
           method: 'POST',
+          walletAddress: isReverse ? stellarAddress : evmAddress,
           body: JSON.stringify({
             evmAddress,
             stellarAddress,
@@ -1229,6 +1240,7 @@ export default function BridgeScreen({directionEnable}) {
         `/bridge/${currentTransfer.id}/evm-signature`,
         {
           method: 'POST',
+          walletAddress: bridgeSourceWallet(currentTransfer),
           body: JSON.stringify({signedTx}),
         },
       );
@@ -1243,7 +1255,9 @@ export default function BridgeScreen({directionEnable}) {
     if (signingRequest?.type !== 'STELLAR') return;
     if (!signingRequest.xdr)
       throw new Error('Backend did not return Stellar XDR.');
-    const signedResult = await StellarSigner.signTransaction(
+    const signedResult = ENVIRONMENT === "TESTNET"
+      ? await StellarSigner.signTransactionForNetwork(signingRequest.xdr, "testnet")
+      : await StellarSigner.signTransaction(
       signingRequest.xdr,
     );
     let signedXDR = signedResult?.signedXDR;
@@ -1267,6 +1281,7 @@ export default function BridgeScreen({directionEnable}) {
       `/bridge/${currentTransfer.id}/stellar-signature`,
       {
         method: 'POST',
+        walletAddress: bridgeSourceWallet(currentTransfer),
         body: JSON.stringify({signedXdr: signedXDR}),
       },
     );
@@ -1330,7 +1345,9 @@ export default function BridgeScreen({directionEnable}) {
       if (cancelled || inFlight) return;
       inFlight = true;
       try {
-        const next = await apiRequest(`/bridge/${transfer.id}`);
+        const next = await apiRequest(`/bridge/${transfer.id}`, {
+          walletAddress: bridgeSourceWallet(transfer),
+        });
         if (!cancelled) setTransfer(next);
       } catch (error) {
         console.error('Status polling error:', error);

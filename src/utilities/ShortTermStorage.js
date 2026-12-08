@@ -3,11 +3,12 @@ import { ARB, AVAX, BASE, OPT, POL, RPC } from '../Dashboard/constants';
 import Web3 from 'web3';
 import { PPOST, proxyRequest } from '../Dashboard/exchange/crypto-exchange-front-end-main/src/api';
 import { CoinsToUSD } from './TokenUtils';
+import { scopedKey } from "./networkScope";
 
 const ShortTermStorage = {
   async saveTx(activeWalletPublicKey, data) {
     try {
-      const key = `App_+_+Storage${activeWalletPublicKey}`;
+      const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
       const existingResponse = await this.getWalletTx(activeWalletPublicKey);
       const existingData = existingResponse.status ? existingResponse.data : [];
 
@@ -42,7 +43,7 @@ const ShortTermStorage = {
 
   async getWalletTx(activeWalletPublicKey) {
     try {
-      const key = `App_+_+Storage${activeWalletPublicKey}`;
+      const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
       const storedData = await AsyncStorage.getItem(key);
       const txList = storedData ? JSON.parse(storedData) : [];
 
@@ -130,7 +131,7 @@ const ShortTermStorage = {
         return tx;
       });
 
-      const key = `App_+_+Storage${activeWalletPublicKey}`;
+      const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
       await AsyncStorage.setItem(key, JSON.stringify(updatedData));
 
       return {
@@ -147,7 +148,7 @@ const ShortTermStorage = {
   },
   async removeTxByHash(activeWalletPublicKey, hash, chain) {
   try {
-    const key = `App_+_+Storage${activeWalletPublicKey}`;
+    const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
     const data = await AsyncStorage.getItem(key);
 
     if (!data) return { status: false };

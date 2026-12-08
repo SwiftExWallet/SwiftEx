@@ -22,7 +22,7 @@ import { toTokenUnits, fromTokenUnits, toPlain, fromUnits, toUnits, isPositive }
 export const ASTER_VAULT_BSC = PERPS_NETWORK.chains.find((c) => c.chainId === PERPS_NETWORK.usdt.chainId).vault;
 export const USDT_BSC = PERPS_NETWORK.usdt.address;
 export const USDT_DECIMALS = PERPS_NETWORK.usdt.decimals;
-const PERP_BROKER = 0; // any value except 1000 credits the futures account (docs)
+const PERP_BROKER = 1; // same broker id as Aster's site; any value except 1000 credits the futures account (docs)
 const BSC_CHAIN_KEY = PERPS_NETWORK.usdt.key; // mainnet: "BNB", the app's CHAINS key for BNB Smart Chain
 const BSC_CHAIN_ID = PERPS_NETWORK.usdt.chainId; // mainnet: 56
 const BAPI = PERPS_NETWORK.bapiBase;

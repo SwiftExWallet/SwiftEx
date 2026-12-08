@@ -537,6 +537,104 @@ function buildTradeLogSheet(d, sst) {
   const merges = `<mergeCells count="1"><mergeCell ref="A1:H1"/></mergeCells>`;
   return sheet(rows, cols, merges, 2);
 }
+function buildDefiSheet(d, sst) {
+  const toNum = (v) => (v === null || v === undefined || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+  const pnlKpi = (v) => (v === null ? S.KPI_BLUE : v >= 0 ? S.KPI_GREEN : S.KPI_RED);
+  const list = Array.isArray(d.defiPositions) ? d.defiPositions : [];
+
+  let rows = '';
+  rows += row(1, 36, sc(1, 1, 'DeFi Positions — Vaults', S.TITLE, sst));
+  rows += row(2, 30, sc(2, 1,
+    'DeFi deposits, withdrawals and vault positions for this period. Total P&L includes yield already realized on partial withdrawals.',
+    S.WARN_BG, sst));
+  rows += row(3, 8, '');
+
+  // DeFi summary
+  const sumOf = (k) => list.reduce((s, p) => s + (toNum(p[k]) ?? 0), 0);
+  const defiValue = sumOf('currentValue');
+  const defiPnl = sumOf('pnl');
+  const kpis = [
+    ['USDC Deposited', toNum(d.defiUsdcDeposited), S.KPI_BLUE],
+    ['USDC Withdrawn', toNum(d.defiUsdcWithdrawn), S.KPI_BLUE],
+    ['Net DeFi Flow', toNum(d.netDefiFlow), pnlKpi(toNum(d.netDefiFlow))],
+    ['DeFi Moves', toNum(d.defiMoveCount), S.NUM_RIGHT],
+    ['DeFi Positions', list.length, S.NUM_RIGHT],
+    ['DeFi Value', defiValue, S.KPI_BLUE],
+    ['DeFi Total P&L', defiPnl, pnlKpi(defiPnl)],
+  ];
+  rows += row(4, 20, kpis.map(([h], i) => sc(4, i + 1, h, S.KPI_LBL, sst)).join(''));
+  rows += row(5, 30, kpis.map(([, v, st], i) => nc(5, i + 1, v, st)).join(''));
+  rows += row(6, 10, '');
+
+  // Positions table
+  const hdrRow = 7;
+  const hdrs = [
+    'Position', 'Asset', 'Contract / Issuer', 'Status', 'Shares', 'Share Price ($)', 'Current Value ($)',
+    'Cost Basis ($)', 'Deposited ($)', 'Withdrawn ($)', 'Net Deposited ($)', 'Realized P&L ($)',
+    'Unrealized P&L ($)', 'Total P&L ($)',
+  ];
+  rows += row(hdrRow, 36, hdrs.map((h, i) => sc(hdrRow, i + 1, h, S.HDR_NAVY, sst)).join(''));
+
+  const dataStart = hdrRow + 1;
+  const totals = { value: 0, cost: 0, dep: 0, wd: 0, net: 0, rz: 0, unr: 0, pnl: 0 };
+  const add = (k, v) => { if (v !== null) totals[k] += v; };
+
+  list.forEach((p, i) => {
+    const r = dataStart + i;
+    const bg = i % 2 === 0 ? S.CELL : S.CELL_ALT;
+    const nbg = i % 2 === 0 ? S.NUM : S.NUM_ALT;
+    const shares = toNum(p.shares);
+    const value = toNum(p.currentValue);
+    const cost = toNum(p.costBasis);
+    const dep = toNum(p.deposited);
+    const wd = toNum(p.withdrawn);
+    const net = dep !== null && wd !== null ? dep - wd : null;
+    const rz = toNum(p.realized);
+    const unr = toNum(p.unrealized);
+    const pnl = toNum(p.pnl);
+    const pnlStyle = (v) => (v === null ? nbg : v >= 0 ? S.PNL_GREEN : S.PNL_RED);
+    add('value', value); add('cost', cost); add('dep', dep); add('wd', wd);
+    add('net', net); add('rz', rz); add('unr', unr); add('pnl', pnl);
+
+    rows += row(r, 18,
+      sc(r, 1, p.label || p.asset || '—', bg, sst) +
+      sc(r, 2, p.asset || '—', bg, sst) +
+      sc(r, 3, p.issuer || 'Native', bg, sst) +
+      sc(r, 4, shares !== null && shares > 1e-9 ? 'Open' : 'Closed', bg, sst) +
+      nc(r, 5, shares, S.NUM_RIGHT) +
+      nc(r, 6, toNum(p.currentPrice), nbg) +
+      nc(r, 7, value, nbg) +
+      nc(r, 8, cost, nbg) +
+      nc(r, 9, dep, nbg) +
+      nc(r, 10, wd, nbg) +
+      nc(r, 11, net, nbg) +
+      nc(r, 12, rz, pnlStyle(rz)) +
+      nc(r, 13, unr, pnlStyle(unr)) +
+      nc(r, 14, pnl, pnlStyle(pnl))
+    );
+  });
+
+  if (list.length === 0) {
+    rows += row(dataStart, 18, sc(dataStart, 1, 'No DeFi positions in this period.', S.CELL, sst));
+  }
+
+  const dataEnd = dataStart + Math.max(list.length, 1) - 1;
+  const totalRow = dataEnd + 1;
+  const sum = (col, cached) => fc(totalRow, col, `SUM(${colLetter(col)}${dataStart}:${colLetter(col)}${dataEnd})`, S.KPI_BLUE, cached);
+  rows += row(totalRow, 22,
+    [1, 2, 3, 4, 5, 6].map((c) => sc(totalRow, c, c === 1 ? 'TOTAL' : '', S.TOTAL_LBL, sst)).join('') +
+    sum(7, totals.value) + sum(8, totals.cost) + sum(9, totals.dep) + sum(10, totals.wd) +
+    sum(11, totals.net) + sum(12, totals.rz) + sum(13, totals.unr) + sum(14, totals.pnl)
+  );
+
+  const widths = [24, 10, 30, 9, 14, 15, 17, 15, 15, 15, 17, 17, 18, 15];
+  const cols = widths.map((w, i) => `<col min="${i + 1}" max="${i + 1}" width="${w}" customWidth="1"/>`).join('');
+  const merges = `<mergeCells count="2">
+    <mergeCell ref="A1:N1"/>
+    <mergeCell ref="A2:N2"/>
+  </mergeCells>`;
+  return sheet(rows, cols, merges, hdrRow);
+}
 
 function rel(id, type, target) {
   const base = 'http://schemas.openxmlformats.org/officeDocument/2006/relationships/';
@@ -550,6 +648,7 @@ export async function buildXlsxZip(d,timeLinePeriod) {
     const s2 = buildCostBasisSheet(d, sst);
     const s3 = buildDisposalsSheet(d, sst);
     const s4 = buildTradeLogSheet(d, sst);
+    const s5 = buildDefiSheet(d, sst);
     const sstXml = sst.xml();
 
     const contentTypes = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
@@ -561,6 +660,7 @@ export async function buildXlsxZip(d,timeLinePeriod) {
   <Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet3.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/worksheets/sheet4.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
+  <Override PartName="/xl/worksheets/sheet5.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>
   <Override PartName="/xl/sharedStrings.xml"     ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sharedStrings+xml"/>
   <Override PartName="/xl/styles.xml"            ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>
 </Types>`;
@@ -578,6 +678,7 @@ export async function buildXlsxZip(d,timeLinePeriod) {
     <sheet name="Cost Basis" sheetId="2" r:id="rId2"/>
     <sheet name="Disposals"  sheetId="3" r:id="rId3"/>
     <sheet name="Trade Log"  sheetId="4" r:id="rId4"/>
+    <sheet name="DeFi Positions" sheetId="5" r:id="rId7"/>
   </sheets>
 </workbook>`;
 
@@ -589,6 +690,7 @@ export async function buildXlsxZip(d,timeLinePeriod) {
   ${rel('rId4', 'worksheet', 'worksheets/sheet4.xml')}
   ${rel('rId5', 'styles', 'styles.xml')}
   ${rel('rId6', 'sharedStrings', 'sharedStrings.xml')}
+  ${rel('rId7', 'worksheet', 'worksheets/sheet5.xml')}
 </Relationships>`;
 
     const zipdata = zipSync({
@@ -602,6 +704,7 @@ export async function buildXlsxZip(d,timeLinePeriod) {
       'xl/worksheets/sheet2.xml': strToU8(s2),
       'xl/worksheets/sheet3.xml': strToU8(s3),
       'xl/worksheets/sheet4.xml': strToU8(s4),
+      'xl/worksheets/sheet5.xml': strToU8(s5),
     }, { level: 6 });
     const iosFilePath = `${RNFS.DocumentDirectoryPath}/PnlReport_${Date.now()}.xlsx`
     const path = `/storage/emulated/0/Download/PnlReport_${Date.now()}.xlsx`;

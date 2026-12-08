@@ -26,6 +26,7 @@ import Icon from "../../../../../icon";
 import { useFocusEffect, useNavigation, useRoute } from '@react-navigation/native';
 import { useIsFocused } from '@react-navigation/native';
 import { ENVIRONMENT, STELLAR_URL } from "../../../../constants";
+import { STELLAR_USDC, STELLAR_USDC_ISSUER } from "../../../../../utilities/stellarAssets";
 import { useToast } from "native-base";
 import { Exchange_screen_header } from "../../../../reusables/ExchangeHeader";
 import StellarAccountReserve from "../utils/StellarReserveComponent";
@@ -271,7 +272,7 @@ export const NewOfferModal = () => {
       }))
       const tx = offerTx.setTimeout(stellarConfig.TRANSACTION_TIMEOUT).build();
       const txXDR = tx.toXdr();
-      const signedTx = await NativeModules.StellarSigner.signTransaction(txXDR);
+      const signedTx = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
       const signatureBuffer = Buffer.from(signedTx.signature, 'base64');
       tx.addSignature(signedTx.publicKey, signatureBuffer.toString('base64'));
       const offerResult = await server.submitTransaction(tx);
@@ -348,7 +349,7 @@ export const NewOfferModal = () => {
         )
         const tx=offerTx.setTimeout(stellarConfig.TRANSACTION_TIMEOUT).build();
         const txXDR = tx.toXdr();
-        const signedTx = await NativeModules.StellarSigner.signTransaction(txXDR);
+        const signedTx = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
         const signatureBuffer = Buffer.from(signedTx.signature, 'base64');
         tx.addSignature(signedTx.publicKey, signatureBuffer.toString('base64'));
       const offerResult = await server.submitTransaction(tx);
@@ -1998,10 +1999,10 @@ export const stellarConfig = {
   },
   SUPPORTED_ASSETS: [
     { code: "XLM", issuer: null, domain: "stellar.org", icon: "https://ultracapital.xyz/static/images/icons/yXLM.png" },
-    { code: "USDC", issuer: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN", domain: "centre.io", icon: "https://assets-cdn.trustwallet.com/blockchains/arbitrum/assets/0xaf88d065e77c8cC2239327C5EDb3A432268e5831/logo.png" }
+    { code: "USDC", issuer: STELLAR_USDC_ISSUER, domain: STELLAR_USDC.domain || "centre.io", icon: "https://assets-cdn.trustwallet.com/blockchains/arbitrum/assets/0xaf88d065e77c8cC2239327C5EDb3A432268e5831/logo.png" }
   ],
   ISSUERS: {
-    USDC: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    USDC: STELLAR_USDC_ISSUER, // network-aware (utilities/stellarAssets.js); ETH/BTC below are mainnet-only
     ETH: "GBFXOHVAS43OIWNIO7XLRJAHT3BICFEIKOJLZVXNT572MISM4CMGSOCC",
     BTC: "GDPJALI4AZKUU2W426U5WKMAT6CN3AJRPIIRYR2YM54TL2GDWO5O2MZM",
   },

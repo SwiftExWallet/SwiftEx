@@ -119,7 +119,7 @@ const ClaimableBalanceChecker = ({
       const transaction = txBuilder.setTimeout(30).build();
       const txXDR = transaction.toXdr();
 
-      const signedTx = await NativeModules.StellarSigner.signTransaction(txXDR);
+      const signedTx = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
       const signedXDR = signedTx?.signedXDR;
       if (!signedXDR || typeof signedXDR !== "string") {
         throw new Error("Invalid signed XDR");

@@ -25,6 +25,7 @@ import { colors } from "../Screens/ThemeColorsConfig";
 import { GetWalletTokens, CHAINS } from "../utilities/TokenUtils";
 import { getAssetId } from "../utilities/TokenManageHook";
 import { PORTFOLIO_CONFIG, MULTICHAIN_PORTFOLIO } from "../components/Redux/actions/type";
+import { scopedKey } from "../utilities/networkScope";
 
 const Home2 = ({ navigation }) => {
   const state = useSelector((state) => state);
@@ -39,7 +40,7 @@ const Home2 = ({ navigation }) => {
     try {
       const currentState = stateRef.current;
       const stored = await AsyncStorageLib.getItem(
-        `${currentState?.wallet?.address}_${currentState.STELLAR_PUBLICK_KEY}`,
+        scopedKey(`${currentState?.wallet?.address}_${currentState.STELLAR_PUBLICK_KEY}`),
       );
       const savedTokens = stored ? JSON.parse(stored) : [];
       const savedMap = new Map(savedTokens.map((t) => [getAssetId(t), t]));
