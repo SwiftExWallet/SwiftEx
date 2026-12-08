@@ -68,6 +68,7 @@ import {
 import {
   STELLAR_URL,
 } from "./constants";
+import { STELLAR_USDC_ISSUER } from "../utilities/stellarAssets";
 
 
 /* ============================================================
@@ -1343,8 +1344,6 @@ const Asset_info = ({ route }) => {
      STELLAR CHART
   ============================================================ */
 
-  const STELLAR_USDC_ISSUER =
-    "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN";
 
 
   const getStellarPriceChart =

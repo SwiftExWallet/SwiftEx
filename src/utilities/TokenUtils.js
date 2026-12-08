@@ -7,6 +7,8 @@ import apiHelper from "../../src/Dashboard/exchange/crypto-exchange-front-end-ma
 import AsyncStorage from "@react-native-async-storage/async-storage";
 import { ethers } from "ethers";
 import { getCachedTokenList } from "./TokenListCache";
+import { scopedKey } from "./networkScope";
+import { STELLAR_USDC_ISSUER } from "./stellarAssets";
 const BASEROUTE = `${REACT_APP_HOST}/v1/portfolio/`;
 
 const providerCache = new Map();
@@ -234,7 +236,15 @@ const getEVMTokens = async (network, walletAddress, onProgress = null, cacheKey 
     for (const item of networkData) {
       const isNative = item.tokenAddress === null;
       const decimals = item?.decimals ?? 18;
-      const balance = parseNumber(item.balance);
+      let rawBalance = item.balance;
+      if (ENVIRONMENT === "TESTNET" && (rawBalance === null || rawBalance === undefined) && item.balanceHex) {
+        try {
+          rawBalance = ethers.utils.formatUnits(ethers.BigNumber.from(item.balanceHex), decimals);
+        } catch (e) {
+          rawBalance = 0;
+        }
+      }
+      const balance = parseNumber(rawBalance);
       const price = parseNumber(parseFloat(item.priceUsd || 0), 2);
       const balanceUSD = parseNumber(item.valueUsd);
 
@@ -390,7 +400,7 @@ const getStellarTokens = async (walletAddress, onProgress = null, cacheKey = nul
     }
 
     const xlmPrice = await getXLMPrice();
-    const USDC_ISSUER = 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN';
+    const USDC_ISSUER = STELLAR_USDC_ISSUER;
     const emptyTokens = [
       {
         chain: 'Stellar',
@@ -591,7 +601,7 @@ export const GetStellarTokenList = async (forceRefresh = false) => {
     );
     const tokenList = Array.isArray(cryptoList.assets) ? cryptoList.assets : [];
 
-    const localCustomData = await AsyncStorage.getItem("importedStellarWalletToken");
+    const localCustomData = await AsyncStorage.getItem(scopedKey("importedStellarWalletToken"));
     let finalTokens = [...tokenList];
 
     if (localCustomData) {
@@ -1046,8 +1056,34 @@ export const UI_CHAIN_NAME = {
   SRB: "SRB"
 };
 
-export async function CoinsToUSD(chainName, tokenAddress, amount) {
+const STELLAR_CHAINS = ["STR", "SRB", "STELLAR", "XLM"];
+const STELLAR_PRICE_KEYS = {
+  XLM: "coingecko:stellar",
+  NATIVE: "coingecko:stellar",
+  USDC: "coingecko:usd-coin",
+  EURC: "coingecko:euro-coin",
+  USDY: "coingecko:ondo-us-dollar-yield",
+  CETES: "coingecko:cetes",
+};
+
+async function llamaPrice(key) {
+  const res = await fetch(`https://coins.llama.fi/prices/current/${key}`);
+  if (!res.ok) return null;
+  const data = await res.json();
+  const coin = data?.coins?.[key];
+  return coin && typeof coin.price === "number" ? coin.price : null;
+}
+
+export async function CoinsToUSD(chainName, tokenAddress, amount, tokenSymbol) {
   try {
+    if (STELLAR_CHAINS.includes(String(chainName || "").toUpperCase())) {
+      const code = String(tokenSymbol || tokenAddress || "").toUpperCase();
+      const key = STELLAR_PRICE_KEYS[code];
+      if (!key) return 0;
+      const price = await llamaPrice(key);
+      return price === null ? 0 : amount * price;
+    }
+
     const CHAIN_ALIASES = {
       POL: "polygon",
       ARB: "arbitrum",

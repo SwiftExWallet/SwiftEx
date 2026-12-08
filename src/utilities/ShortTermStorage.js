@@ -3,11 +3,12 @@ import { ARB, AVAX, BASE, OPT, POL, RPC } from '../Dashboard/constants';
 import Web3 from 'web3';
 import { PPOST, proxyRequest } from '../Dashboard/exchange/crypto-exchange-front-end-main/src/api';
 import { CoinsToUSD } from './TokenUtils';
+import { scopedKey } from "./networkScope";
 
 const ShortTermStorage = {
   async saveTx(activeWalletPublicKey, data) {
     try {
-      const key = `App_+_+Storage${activeWalletPublicKey}`;
+      const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
       const existingResponse = await this.getWalletTx(activeWalletPublicKey);
       const existingData = existingResponse.status ? existingResponse.data : [];
 
@@ -42,7 +43,7 @@ const ShortTermStorage = {
 
   async getWalletTx(activeWalletPublicKey) {
     try {
-      const key = `App_+_+Storage${activeWalletPublicKey}`;
+      const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
       const storedData = await AsyncStorage.getItem(key);
       const txList = storedData ? JSON.parse(storedData) : [];
 
@@ -130,7 +131,7 @@ const ShortTermStorage = {
         return tx;
       });
 
-      const key = `App_+_+Storage${activeWalletPublicKey}`;
+      const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
       await AsyncStorage.setItem(key, JSON.stringify(updatedData));
 
       return {
@@ -147,7 +148,7 @@ const ShortTermStorage = {
   },
   async removeTxByHash(activeWalletPublicKey, hash, chain) {
   try {
-    const key = `App_+_+Storage${activeWalletPublicKey}`;
+    const key = scopedKey(`App_+_+Storage${activeWalletPublicKey}`);
     const data = await AsyncStorage.getItem(key);
 
     if (!data) return { status: false };
@@ -206,7 +207,7 @@ const ShortTermStorage = {
       const stableCoins = ['USDT', 'USDC'];
       const usdValue = stableCoins.includes(payload.fromToken?.toUpperCase())
         ? Number(payload.amountIn)
-        : await CoinsToUSD(payload.fromChain, payload.fromTokenMetaData, Number(payload.amountIn));
+        : await CoinsToUSD(payload.fromChain, payload.fromTokenMetaData, Number(payload.amountIn), payload.fromToken);
 
       const providerEnumMap = {
         '1inch':           'ONEINCH_FUSION',
@@ -242,12 +243,20 @@ const ShortTermStorage = {
         toChain: chainNameMap[payload.toChain] || payload.toChain,
       };
 
-      const keysToRemove = ["fromAddress", "toAddress", "fromTokenMetaData"];
-      const normalizedPayload = Object.fromEntries(
-        Object.entries(baseNormalizedPayload).filter(
-          ([key]) => !keysToRemove.includes(key)
-        )
-      );
+      const allowedKeys = [
+        "quoteId", "txHash", "provider", "walletAddress", "fromAddress", "toAddress",
+        "fromChain", "toChain", "fromToken", "toToken", "amountIn", "amountOut",
+        "txType", "status", "encryptedFusionSecrets", "memo", "usdValue", "depositAddress",
+      ];
+      const stringKeys = ["amountIn", "amountOut", "quoteId", "memo", "depositAddress"];
+      const normalizedPayload = {};
+      for (const key of allowedKeys) {
+        let value = baseNormalizedPayload[key];
+        if (value === undefined || value === null || value === "") continue;
+        if (stringKeys.includes(key) && typeof value !== "string") value = String(value);
+        if (key === "usdValue" && !Number.isFinite(value)) continue;
+        normalizedPayload[key] = value;
+      }
 
       const response = await proxyRequest('/v1/swapOrders/store', PPOST, normalizedPayload);
       if (response.err?.status) {

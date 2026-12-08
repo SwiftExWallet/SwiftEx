@@ -1,4 +1,5 @@
 import { Modal, View, Text, ActivityIndicator, StyleSheet, TouchableOpacity, TextInput, Image, Platform, Keyboard, Alert, BackHandler, TouchableWithoutFeedback, ScrollView } from 'react-native';
+import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import Icon from "../../../../../icon";
 import { FlatList } from 'native-base';
 import { useIsFocused, useNavigation } from '@react-navigation/native';
@@ -12,7 +13,8 @@ import { Exchange_screen_header } from '../../../../reusables/ExchangeHeader';
 import { useCallback, useEffect, useState } from 'react';
 import { GetStellarAvilabelBalance, GetStellarUSDCAvilabelBalance, stellarWalletStatus } from '../../../../../utilities/StellarUtils';
 import { alert } from '../../../../reusables/Toasts';
-import { Keypair } from '@stellar/stellar-sdk';
+import { Keypair, Networks } from '@stellar/stellar-sdk';
+import { ENVIRONMENT, STELLAR_URL } from '../../../../constants';
 import Snackbar from 'react-native-snackbar';
 import { debounce } from 'lodash';
 import CustomInfoProvider from './CustomInfoProvider';
@@ -23,8 +25,10 @@ import { configure, getQuote, NEARINTENT_ENUM, NearIntentSwapExecuteFromStellar 
 import { QuoteRequest } from '@defuse-protocol/one-click-sdk-typescript';
 import LocalTxManager from '../../../../../utilities/LocalTxManager';
 import ShortTermStorage from '../../../../../utilities/ShortTermStorage';
+import { STELLAR_USDC_ISSUER } from "../../../../../utilities/stellarAssets";
 
-const ExportUSDC = () => {
+const ExportUSDC = ({ hideHeader } = {}) => {
+  const insets = useSafeAreaInsets();
   const Focused = useIsFocused();
   const navigation = useNavigation();
   const state = useSelector((state) => state);
@@ -50,7 +54,7 @@ const ExportUSDC = () => {
     image: "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png",
     type:"sendAsset",
     symbol:"USDC",
-    address: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    address: STELLAR_USDC_ISSUER,
     asset: "USDC (Centre)",
     chain: "STR",
     decimal:7
@@ -89,7 +93,7 @@ const ExportUSDC = () => {
         setstellarWalletActivated(true);
         setbasicProccesing(false);
       }
-      const fetchedUSDCBala = await GetStellarUSDCAvilabelBalance(state && state.STELLAR_PUBLICK_KEY, "USDC", "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN");
+      const fetchedUSDCBala = await GetStellarUSDCAvilabelBalance(state && state.STELLAR_PUBLICK_KEY, "USDC", STELLAR_USDC_ISSUER);
       if (!fetchedUSDCBala.status) {
         setwalletBalance(fetchedUSDCBala?.availableBalance);
         setbasicProccesing(false);
@@ -258,7 +262,9 @@ const ExportUSDC = () => {
             refundTo: state?.STELLAR_PUBLICK_KEY,
             recipientType: QuoteRequest.recipientType.DESTINATION_CHAIN,
             activeWalletAddress: state?.STELLAR_PUBLICK_KEY,
-            destinationSymbolAddress:selectedReciveAssetDetils.address
+            destinationSymbolAddress:selectedReciveAssetDetils.address,
+            horizonUrl: STELLAR_URL.URL,
+            networkPassphrase: ENVIRONMENT === "TESTNET" ? Networks.TESTNET : Networks.PUBLIC,
           });
           if (NearIntentSwapRes.success) {
             await LocalTxManager.saveTx(state && state.wallet && state.wallet.address, {
@@ -274,8 +280,9 @@ const ExportUSDC = () => {
             });
             ShortTermStorage.syncTx({
               txHash: NearIntentSwapRes.data.depositAddress,
+              depositAddress: NearIntentSwapRes.data.depositAddress,
               memo:NearIntentSwapRes.data.depositMemo,
-              walletAddress: state.wallet.address,
+              walletAddress: state?.STELLAR_PUBLICK_KEY,
               fromAddress: state?.STELLAR_PUBLICK_KEY,
               toAddress: recieverAddress,
               provider: "NEARINTENT",
@@ -341,7 +348,7 @@ console.log("resQuotes-",resQuotes)
     }
   return (
     <View style={[styles.container,{backgroundColor:theme.bg}]}>
-      <Exchange_screen_header title="Bridge" onLeftIconPress={() => navigation.goBack()} onRightIconPress={() => console.log('Pressed')} />
+      {!hideHeader && <Exchange_screen_header title="Bridge" onLeftIconPress={() => navigation.goBack()} onRightIconPress={() => console.log('Pressed')} />}
       <WalletActivationComponent
         isVisible={stellarWalletActivated}
         onClose={() => { handleWalletActivationComponent() }}
@@ -350,7 +357,11 @@ console.log("resQuotes-",resQuotes)
         appTheme={true}
         shouldNavigateBack={true}
       />
-      <ScrollView style={[styles.scrollCon,{backgroundColor:theme.bg}]}>
+      <ScrollView
+        style={[styles.scrollCon,{backgroundColor:theme.bg}]}
+        contentContainerStyle={{ paddingBottom: hp(4) + insets.bottom }}
+        keyboardShouldPersistTaps="handled"
+      >
         <View style={[styles.card,{backgroundColor:theme.cardBg,flexDirection:"column"}]}>
         {/* Select network */}
         <View style={[styles.modalOpen,{backgroundColor:theme.bg}]}>
@@ -602,7 +613,7 @@ const styles = StyleSheet.create({
   container: {
     backgroundColor: "#011434",
     width: wp(100),
-    height: hp(100)
+    flex: 1,
   },
   scrollCon: {
     paddingHorizontal:wp(3.5)
@@ -797,7 +808,7 @@ const styles = StyleSheet.create({
     marginTop: 10,
     alignSelf: "center",
     height:hp(6.4),
-    marginBottom: hp(10),
+    marginBottom: hp(2),
   },
   confirmButtonText: {
     color: '#fff',

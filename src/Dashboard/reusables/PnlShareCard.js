@@ -144,7 +144,7 @@ const PnlShareCard = forwardRef(function PnlShareCard(
         <View style={[Platform.OS==="android"?styles.statsRow:styles.statsRowIOS]}>
           <View style={[Platform.OS==="android"?styles.statBox:styles.statBoxIOS]}>
             <Text style={styles.statLabel}>Win rate</Text>
-            <Text style={styles.statValue}>{winRate}%</Text>
+            <Text style={styles.statValue}>{winRate != null && Number.isFinite(Number(winRate)) ? `${Math.round(Number(winRate))}%` : "—"}</Text>
           </View>
           <View style={[Platform.OS==="android"?styles.statBox:styles.statBoxIOS]}>
             <Text style={styles.statLabel}>Trades</Text>

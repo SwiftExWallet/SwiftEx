@@ -18,7 +18,9 @@ import {
 } from 'react-native';
 import MaterialIcons from 'react-native-vector-icons/MaterialIcons';
 import Ionicons from "react-native-vector-icons/Ionicons";
-import stellarTokens from "./Tokens.json";
+import { AMM_TOKENS, AMM_DEFAULT_FROM, AMM_DEFAULT_TO, isSameStellarAsset } from "../../../../../../utilities/stellarAssets";
+import { IS_TESTNET } from "../../../../../../utilities/networkScope";
+import { GetStellarTokenList } from "../../../../../../utilities/TokenUtils";
 import { debounce } from 'lodash';
 import { useSelector } from 'react-redux';
 import { GetStellarAvilabelBalance, GetStellarUSDCAvilabelBalance } from '../../../../../../utilities/StellarUtils';
@@ -37,8 +39,52 @@ import { getSafeErrorMessage } from '../../../../../../utilities/errorSanitizer'
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ShortTermStorage from '../../../../../../utilities/ShortTermStorage';
 import { PPOST, proxyRequest } from '../../api';
+import { SRBRPC } from '../../ExchangeConstants';
 
 const isContractId = (value) => typeof value === 'string' && value.length === 56 && value.startsWith('C');
+
+const SOROSWAP_NETWORK = ENVIRONMENT === 'TESTNET' ? 'TESTNET' : 'MAINNET';
+const SOROSWAP_PASSPHRASE =
+  SOROSWAP_NETWORK === 'TESTNET'
+    ? StellarSdk.Networks.TESTNET
+    : StellarSdk.Networks.PUBLIC;
+
+let backendRejectsSlippageBps = false;
+const isSlippageBpsRejected = (err) => {
+  if (err?.status !== 400) return false;
+  const message = Array.isArray(err.message) ? err.message.join(" ") : String(err.message || "");
+  return message.includes("slippageBps should not exist");
+};
+
+const getArchivedFootprintKeys = (transaction) => {
+  const txExt = transaction?.toEnvelope?.()?.v1?.tx?.ext;
+  const sorobanData = txExt?.type === 'sorobanData' ? txExt.sorobanData : null;
+  const indexes = sorobanData?.ext?.resourceExt?.archivedSorobanEntries;
+  if (!indexes || !indexes.length) return [];
+  const readWrite = sorobanData.resources?.footprint?.readWrite || [];
+  return indexes.map((i) => readWrite[Number(i)]).filter(Boolean);
+};
+
+const toSoroswapSlippageBps = (slippage) => {
+  const bps = Math.round(parseFloat(slippage) * 100);
+  return Number.isInteger(bps) && bps >= 1 && bps <= 500 ? bps : undefined;
+};
+
+const getSoroswapContract = (token) => {
+  if (!token) return null;
+  if (isContractId(token.contract)) return token.contract;
+
+  try {
+    const asset =
+      token.code === 'XLM' && !token.issuer
+        ? StellarSdk.Asset.native()
+        : new StellarSdk.Asset(token.code, token.issuer);
+    return asset.contractId(SOROSWAP_PASSPHRASE);
+  } catch (error) {
+    console.warn('Soroswap contract id unavailable for', token?.code, error?.message);
+    return null;
+  }
+};
 
 const toDisplay = (raw, decimals = 7) => {
   const value = String(raw ?? '0').padStart(decimals + 1, '0');
@@ -55,28 +101,9 @@ const fetchExpertBalances = async (address) => {
 const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   const state=useSelector((state)=>state);
   const [assetTrustRequired, setassetTrustRequired] = useState([]);
-  const [fromToken, setFromToken] = useState({
-    code: "USDC",
-    issuer: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
-    contract: "CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75",
-    name: "USD Coin",
-    org: "Centre Consortium LLC dba Centre Consortium",
-    domain: "centre.io",
-    icon: "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png",
-    decimals: 7,
-    balance: '1,245.32',
-  });
+  const [fromToken, setFromToken] = useState({ ...AMM_DEFAULT_FROM, balance: '1,245.32' }); // network-aware: utilities/stellarAssets.js
   
-  const [toToken, setToToken] = useState({
-    code: "BTC",
-    issuer: "GDPJALI4AZKUU2W426U5WKMAT6CN3AJRPIIRYR2YM54TL2GDWO5O2MZM",
-    contract: "CAO7DDJNGMOYQPRYDY5JVZ5YEK4UQBSMGLAEWRCUOTRMDSBMGWSAATDZ",
-    name: "BTC",
-    org: "Ultra Capital LLC dba Ultra Capital",
-    domain: "ultracapital.xyz",
-    icon: "https://stellar.myfilebase.com/ipfs/QmUjsGiNcUFTbiKoMZyBtgkSwfndBXSbRKFpGrYKvHC1fX",
-    decimals: 7
-  },);
+  const [toToken, setToToken] = useState({ ...AMM_DEFAULT_TO });
   const slippageScale = [
     { value: "0.1", key: "0.1%" },
     { value: "0.5", key: "0.5%" },
@@ -100,6 +127,42 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   const [messageError,setmessageError]=useState(null);
   const [showReverse,setshowReverse]=useState(false);
   const isFocused=useIsFocused();
+  const [ammTokens, setAmmTokens] = useState(AMM_TOKENS);
+  useEffect(() => {
+    if (!IS_TESTNET || !isFocused) return;
+    let cancelled = false;
+    GetStellarTokenList()
+      .then((list) => {
+        if (cancelled || !Array.isArray(list) || list.length === 0) return;
+        setAmmTokens(list.map((token) => {
+          if (!token?.issuer || !token?.code) return token;
+          try {
+            return { ...token, contract: new StellarSdk.Asset(token.code, token.issuer).contractId(SOROSWAP_PASSPHRASE) };
+          } catch {
+            return token;
+          }
+        }));
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isFocused]);
+
+  const [sorobanRawBalances, setSorobanRawBalances] = useState(() => new Map());
+  useEffect(() => {
+    if (!IS_TESTNET || !isFocused || !state?.STELLAR_PUBLICK_KEY) return;
+    let cancelled = false;
+    fetchExpertBalances(state.STELLAR_PUBLICK_KEY)
+      .then((balances) => {
+        if (cancelled) return;
+        const map = new Map();
+        balances
+          .filter((b) => isContractId(b.asset))
+          .forEach((b) => map.set(b.asset, b.balance));
+        setSorobanRawBalances(map);
+      })
+      .catch((error) => console.warn("AMM Soroban balances failed", error?.message));
+    return () => { cancelled = true; };
+  }, [isFocused, tokenModalVisible, state?.STELLAR_PUBLICK_KEY]);
   const [findToken, setfindToken] = useState('');
   const [activeProvider, setActiveProvider] = useState("SDEX");
   const [isOptionsVisible, setIsOptionsVisible] = useState(false);
@@ -208,6 +271,9 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
       const balance = myAssetBalances.get(key);
       if (balance !== undefined) return balance;
     }
+    if (isContractId(token?.contract) && sorobanRawBalances.has(token.contract)) {
+      return parseFloat(toDisplay(sorobanRawBalances.get(token.contract), token?.decimals ?? 7)) || 0;
+    }
     return undefined;
   };
 
@@ -284,7 +350,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
       });
 
       if (contractBalance) {
-        const meta = stellarTokens.assets.find((token) => token.contract === contractBalance.asset);
+        const meta = ammTokens.find((token) => token.contract === contractBalance.asset);
         return {
           balance: toDisplay(contractBalance.balance, meta?.decimals ?? 7),
         };
@@ -379,8 +445,11 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   };
 
   const buildAquariusExchangeRes = (aquariusQuote, sourceAmount, fromCode, fromIssuer, toCode, toIssuer) => {
-    const rate = parseFloat(aquariusQuote.exchangeRate);
+    const rate = parseFloat(IS_TESTNET ? aquariusQuote?.exchangeRate : aquariusQuote.exchangeRate);
     const destinationAmount = rate * parseFloat(sourceAmount);
+    if (IS_TESTNET && (aquariusQuote?.status === false || !Number.isFinite(destinationAmount) || destinationAmount <= 0)) {
+      return { status: false, error: aquariusQuote?.error || "No Aquarius swap path found" };
+    }
     return {
       status: true,
       network: "SDEX (Aquarius)",
@@ -563,19 +632,23 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   const signSoroswapTransaction = async (
     transaction
   ) => {
+    const signerMethod = IS_TESTNET ? 'signTransactionForNetwork' : 'signTransaction';
     if (
       !NativeModules?.StellarSigner
-        ?.signTransaction
+        ?.[signerMethod]
     ) {
       throw new Error(
-        'NativeModules.StellarSigner.signTransaction is unavailable'
+        `NativeModules.StellarSigner.${signerMethod} is unavailable`
       );
     }
 
-    const signerResult =
-      await NativeModules.StellarSigner.signTransaction(
-        transaction.toXdr()
-      );
+    const signerResult = IS_TESTNET
+      ? await NativeModules.StellarSigner.signTransactionForNetwork(
+          transaction.toXdr(), "testnet"
+        )
+      : await NativeModules.StellarSigner.signTransaction(
+          transaction.toXdr()
+        );
 
     if (
       !signerResult ||
@@ -606,6 +679,78 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     return transaction.toXdr();
   };
 
+  const prepareSoroswapSwap = async (payload, walletAddress) => {
+    const prepareResponse = await soroswapPost('/prepare-swap', payload);
+    const prepared = prepareResponse?.res ?? prepareResponse;
+
+    if (!prepared?.success || !prepared?.xdr) {
+      throw new Error(prepared?.message || 'Soroswap transaction preparation failed');
+    }
+    if (String(prepared.network).toUpperCase() !== SOROSWAP_NETWORK) {
+      throw new Error(`Unsupported Soroswap network: ${prepared.network}`);
+    }
+    if (prepared.from !== walletAddress || prepared.to !== walletAddress) {
+      throw new Error('Prepared transaction wallet mismatch');
+    }
+
+    const transaction = StellarSdk.TransactionBuilder.fromXdr(prepared.xdr, SOROSWAP_PASSPHRASE);
+
+    if (!(transaction instanceof StellarSdk.Transaction)) {
+      throw new Error('Unsupported Soroswap transaction envelope');
+    }
+    if (transaction.source !== walletAddress) {
+      throw new Error('Transaction source does not match connected wallet');
+    }
+    if (transaction.signatures.length > 0) {
+      throw new Error('Backend returned an already signed transaction');
+    }
+
+    const localHash = Buffer.from(transaction.hash()).toString('hex');
+    if (
+      prepared.transactionHash &&
+      prepared.transactionHash.toLowerCase() !== localHash.toLowerCase()
+    ) {
+      throw new Error('Prepared transaction hash mismatch');
+    }
+
+    return { prepared, transaction };
+  };
+
+  const restoreArchivedEntries = async (ledgerKeys, walletAddress) => {
+    if (!SRBRPC) throw new Error('Soroban RPC URL missing for this network');
+    const server = new StellarSdk.rpc.Server(SRBRPC);
+    const account = await server.getAccount(walletAddress);
+
+    const restoreTx = new StellarSdk.TransactionBuilder(account, {
+      fee: StellarSdk.BASE_FEE,
+      networkPassphrase: SOROSWAP_PASSPHRASE,
+    })
+      .setSorobanData(new StellarSdk.SorobanDataBuilder().setReadWrite(ledgerKeys).build())
+      .addOperation(StellarSdk.Operation.restoreFootprint({}))
+      .setTimeout(120)
+      .build();
+
+    const prepared = await server.prepareTransaction(restoreTx);
+    if (getArchivedFootprintKeys(prepared).length) {
+      throw new Error('Unable to restore archived swap data');
+    }
+
+    await signSoroswapTransaction(prepared);
+
+    const sent = await server.sendTransaction(prepared);
+    if (sent.status !== 'PENDING' && sent.status !== 'DUPLICATE') {
+      throw new Error(`Restoring archived swap data failed (${sent.status})`);
+    }
+
+    for (let i = 0; i < 30; i++) {
+      const res = await server.getTransaction(sent.hash);
+      if (res.status === 'SUCCESS') return sent.hash;
+      if (res.status === 'FAILED') throw new Error('Restoring archived swap data failed');
+      await new Promise((r) => setTimeout(r, 1000));
+    }
+    throw new Error('Restoring archived swap data timed out. Please try again.');
+  };
+
  const executeSoroswap = async () => {
   const walletAddress = state?.STELLAR_PUBLICK_KEY;
 
@@ -613,7 +758,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     throw new Error('Stellar wallet is not connected');
   }
 
-  if (!fromToken?.contract || !toToken?.contract) {
+  const assetIn = getSoroswapContract(fromToken);
+  const assetOut = getSoroswapContract(toToken);
+
+  if (!assetIn || !assetOut) {
     throw new Error('Soroswap token contract is missing');
   }
 
@@ -628,83 +776,23 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   // Same human-readable amount as /quote.
   // Do not convert it to base units.
   const payload = {
-    assetIn: fromToken.contract,
-    assetOut: toToken.contract,
+    assetIn,
+    assetOut,
     amount: String(fromAmount),
+    slippageBps: toSoroswapSlippageBps(optionalSlippage),
   };
 
-  // 1. Backend checks wallet balance,
-  //    builds transaction and simulates it.
-  const prepareResponse = await soroswapPost(
-    '/prepare-swap',
-    payload
-  );
+  let { prepared, transaction } = await prepareSoroswapSwap(payload, walletAddress);
 
-  const prepared =
-    prepareResponse?.res ?? prepareResponse;
-
-  if (!prepared?.success || !prepared?.xdr) {
-    throw new Error(
-      prepared?.message ||
-      'Soroswap transaction preparation failed'
-    );
-  }
-
-  if (
-    String(prepared.network).toUpperCase() !==
-    'TESTNET'
-  ) {
-    throw new Error(
-      `Unsupported Soroswap network: ${prepared.network}`
-    );
-  }
-
-  if (
-    prepared.from !== walletAddress ||
-    prepared.to !== walletAddress
-  ) {
-    throw new Error(
-      'Prepared transaction wallet mismatch'
-    );
-  }
-
-  // 2. Reconstruct prepared transaction.
-  const transaction =
-    StellarSdk.TransactionBuilder.fromXdr(
-      prepared.xdr,
-      StellarSdk.Networks.TESTNET
-    );
-
-  if (!(transaction instanceof StellarSdk.Transaction)) {
-    throw new Error(
-      'Unsupported Soroswap transaction envelope'
-    );
-  }
-
-  if (transaction.source !== walletAddress) {
-    throw new Error(
-      'Transaction source does not match connected wallet'
-    );
-  }
-
-  if (transaction.signatures.length > 0) {
-    throw new Error(
-      'Backend returned an already signed transaction'
-    );
-  }
-
-  // Ensure backend's transaction hash matches
-  // the XDR we are about to sign.
-  const localHash = Buffer.from(transaction.hash()).toString('hex');
-
-  if (
-    prepared.transactionHash &&
-    prepared.transactionHash.toLowerCase() !==
-      localHash.toLowerCase()
-  ) {
-    throw new Error(
-      'Prepared transaction hash mismatch'
-    );
+  if (IS_TESTNET && Platform.OS === 'android') {
+    const archivedKeys = getArchivedFootprintKeys(transaction);
+    if (archivedKeys.length) {
+      await restoreArchivedEntries(archivedKeys, walletAddress);
+      ({ prepared, transaction } = await prepareSoroswapSwap(payload, walletAddress));
+      if (getArchivedFootprintKeys(transaction).length) {
+        throw new Error('Some swap data is still archived on the network. Please try again in a moment.');
+      }
+    }
   }
 
   // 3. Sign using your existing native signer.
@@ -871,7 +959,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
    try {
     if(tokenTypeSelection===0)
     {
-      if(toToken.code!==item.code)
+      if(IS_TESTNET ? !isSameStellarAsset(toToken, item) : toToken.code!==item.code)
       {
         setFromToken(item);
         setTokenModalVisible(false);
@@ -885,7 +973,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
       setTokenModalVisible(false);
     }
     if (tokenTypeSelection === 1) {
-      if (fromToken.code !== item.code) {
+      if (IS_TESTNET ? !isSameStellarAsset(fromToken, item) : fromToken.code !== item.code) {
         setToToken(item);
         setTokenModalVisible(false);
         setToAmount('');
@@ -931,13 +1019,30 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     const normalizedPayload = {
       ...payload,
     };
+    if (IS_TESTNET && backendRejectsSlippageBps) delete normalizedPayload.slippageBps;
 
-    const response = await proxyRequest(
+    let response = await proxyRequest(
       `/v1/soroswap${path}`,
       PPOST,
       normalizedPayload,
       state?.STELLAR_PUBLICK_KEY
     );
+
+    if (
+      IS_TESTNET &&
+      normalizedPayload.slippageBps !== undefined &&
+      isSlippageBpsRejected(response?.err)
+    ) {
+      backendRejectsSlippageBps = true;
+      console.warn(`Soroswap ${path}: backend rejected slippageBps, retrying with its default slippage`);
+      delete normalizedPayload.slippageBps;
+      response = await proxyRequest(
+        `/v1/soroswap${path}`,
+        PPOST,
+        normalizedPayload,
+        state?.STELLAR_PUBLICK_KEY
+      );
+    }
 
     if (response?.err?.status) {
       throw new Error(
@@ -958,7 +1063,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   optionalSlippage
 ) => {
   try {
-    if (!fromToken?.contract || !toToken?.contract) {
+    const assetIn = getSoroswapContract(fromToken);
+    const assetOut = getSoroswapContract(toToken);
+
+    if (!assetIn || !assetOut) {
       return null;
     }
 
@@ -970,9 +1078,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 
     // Backend expects human-readable amount: "0.1"
     const response = await soroswapPost('/quote', {
-      assetIn: fromToken.contract,
-      assetOut: toToken.contract,
+      assetIn,
+      assetOut,
       amount: String(amount),
+      slippageBps: toSoroswapSlippageBps(optionalSlippage),
     });
 
     // Supports both direct and { res: ... } responses.
@@ -980,7 +1089,8 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 
     if (
       !quote ||
-      quote.quoteType !== 'INDICATIVE' ||
+      !['INDICATIVE', 'SDK'].includes(quote.quoteType) ||
+      String(quote.network).toUpperCase() !== SOROSWAP_NETWORK ||
       !quote.estimatedAmountOutFormatted
     ) {
       return null;
@@ -1015,7 +1125,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     return {
       status: true,
       provider: 'Soroswap',
-      network: 'Soroswap (TESTNET)',
+      network: `Soroswap`,
 
       // Keep the full backend quote.
       rawQuote: quote,
@@ -1045,7 +1155,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
       },
 
       swapDetails: {
-        // Backend currently uses fixed 1% slippage.
+        // Slippage the backend applied (user's choice, or its 1% default).
         slippageTolerance:
           `${quote.slippageBps / 100}%`,
 
@@ -1053,7 +1163,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 
         assumedFeeBps: quote.assumedFeeBps,
 
-        priceImpactPct: null,
+        priceImpactPct: quote.priceImpactPct ?? null,
       },
     };
   } catch (error) {
@@ -1353,7 +1463,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   const theme = state.THEME.THEME ? colors.dark : colors.light;
 
   const getFilteredTokens = () => {
-    let list = stellarTokens?.assets || [];
+    let list = ammTokens;
 
     if (findToken.trim()) {
       const query = findToken.toLowerCase();

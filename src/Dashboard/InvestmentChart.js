@@ -20,6 +20,9 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { resolveStellarKey } from '../utilities/stellarKeyMap';
 import InfoComponent from './exchange/crypto-exchange-front-end-main/src/components/InfoComponent';
 import { useAssetManager } from '../utilities/TokenManageHook';
+import SplitFlapText from './reusables/SplitFlapText';
+
+const COLLAPSED_ASSET_COUNT = 2;
 
 function InvestmentChart() {
   const navigation = useNavigation();
@@ -37,6 +40,7 @@ function InvestmentChart() {
   const { mergeWithApiTokens } = useAssetManager(`${wallet?.address}_${state?.STELLAR_PUBLICK_KEY}`);
   const activeRequestWalletRef = useRef(null);
   const hasLoadedOnceRef = useRef(false);
+  const [assetsExpanded, setAssetsExpanded] = useState(false);
 
   const avilableSoonAsset={
     chain: 'BTC',
@@ -265,6 +269,21 @@ function InvestmentChart() {
   }, [wallet.address, loadStellarAccount]);
 
   const theme = state.THEME.THEME ? colors.dark : colors.light;
+  // Listed RWA tokens (stocks, gold…) open the RWA asset page through the RWA entry checks;
+  // every other token opens Asset_info as before. Loaded on tap only (keeps startup unchanged).
+  const openToken = useCallback(
+    async (item) => {
+      let route = null;
+      try {
+        route = await require('../rwa/data/tokenLink').rwaRouteForToken(item, wallet?.address);
+      } catch (e) {
+        route = null;
+      }
+      if (route) navigation.navigate(route.name, route.params);
+      else navigation.navigate('Asset_info', { asset_type: item });
+    },
+    [navigation, wallet?.address]
+  );
   const renderTokens = useCallback(
     ({ item, index }) => {
       const balanceValue = parseFloat(item.balance) || 0;
@@ -278,7 +297,7 @@ function InvestmentChart() {
           onPress={() => {
             item.chain === "BTC"
               ? setshowCustomInfo(true)
-              : navigation.navigate('Asset_info', { asset_type: item })
+              : openToken(item)
           }}
           key={index.toString()}
         >
@@ -325,12 +344,14 @@ function InvestmentChart() {
 
             <View style={styles.rightSection}>
               <View style={styles.balanceSection}>
-                <Text style={[styles.balanceAmount, { color: theme.headingTx }]}>
-                  {state && state.isTotalInUSDVisible ? balanceValue.toFixed(3) : "X.XXX"}
-                </Text>
-                <Text style={[styles.balanceUsd, { color: theme.inactiveTx }]}>
-                  {state && state.isTotalInUSDVisible ? "$" + balanceUSD : "$X.XX"}
-                </Text>
+                <SplitFlapText
+                  style={[styles.balanceAmount, { color: theme.headingTx }]}
+                  text={state && state.isTotalInUSDVisible ? balanceValue.toFixed(3) : "X.XXX"}
+                />
+                <SplitFlapText
+                  style={[styles.balanceUsd, { color: theme.inactiveTx }]}
+                  text={state && state.isTotalInUSDVisible ? "$" + balanceUSD : "$X.XX"}
+                />
               </View>
               <Icon
                 name="chevron-right"
@@ -343,8 +364,13 @@ function InvestmentChart() {
         </TouchableOpacity>
       );
     },
-    [navigation, state.THEME.THEME, state.isTotalInUSDVisible, state.activeWalletPortFolio, theme],
+    [navigation, state.THEME.THEME, state.isTotalInUSDVisible, state.activeWalletPortFolio, theme, openToken],
   );
+
+  const allAssets = (ENVIRONMENT === "TESTNET"?(state && state.activeWalletPortFolio && state.activeWalletPortFolio.tokens || state && state.activeWalletPortFolio)?.filter(data => (data.active && data.contractAddress === "Native") || (data.contractAddress !== "Native" && data.active)):(state && state.activeWalletPortFolio && state.activeWalletPortFolio.tokens || state && state.activeWalletPortFolio)?.filter(data => (data.active && data.contractAddress === "Native") || (data.contractAddress !== "Native" && data.active && parseFloat(data.balance) > 0)) ?? tokenInfoList);
+  // Home shows the top 2 assets, with a See all / Show less toggle.
+  const canCollapse = Array.isArray(allAssets) && allAssets.length > COLLAPSED_ASSET_COUNT;
+  const shownAssets = canCollapse && !assetsExpanded ? allAssets.slice(0, COLLAPSED_ASSET_COUNT) : allAssets;
 
   return (
     <View style={[styles.watchlistCon, { backgroundColor: theme.bg }]}>
@@ -357,7 +383,7 @@ function InvestmentChart() {
         ) : ( */}
           <>
           <FlatList
-              data={ENVIRONMENT === "TESTNET"?(state && state.activeWalletPortFolio && state.activeWalletPortFolio.tokens || state && state.activeWalletPortFolio)?.filter(data => (data.active && data.contractAddress === "Native") || (data.contractAddress !== "Native" && data.active)):(state && state.activeWalletPortFolio && state.activeWalletPortFolio.tokens || state && state.activeWalletPortFolio)?.filter(data => (data.active && data.contractAddress === "Native") || (data.contractAddress !== "Native" && data.active && parseFloat(data.balance) > 0)) ?? tokenInfoList}
+              data={shownAssets}
             renderItem={renderTokens}
             keyExtractor={(item, index) => index.toString()}
             initialNumToRender={39}
@@ -373,7 +399,26 @@ function InvestmentChart() {
                 }}
               />
             }
-            contentContainerStyle={{ paddingBottom: hp(10) }}
+            contentContainerStyle={{ paddingBottom: 0 }}
+            ListFooterComponent={
+              canCollapse ? (
+                <TouchableOpacity
+                  accessibilityRole="button"
+                  style={styles.seeAllAssetsBtn}
+                  onPress={() => setAssetsExpanded(!assetsExpanded)}
+                >
+                  <Text style={styles.seeAllAssetsTxt}>
+                    {assetsExpanded ? "Show less" : `See all (${allAssets.length})`}
+                  </Text>
+                  <Icon
+                    name={assetsExpanded ? "keyboard-arrow-up" : "keyboard-arrow-down"}
+                    type="material"
+                    size={22}
+                    color="#8B90F5"
+                  />
+                </TouchableOpacity>
+              ) : null
+            }
           />
         </>
         {/* )} */}
@@ -612,6 +657,19 @@ const styles = StyleSheet.create({
     alignItems: "center",
     paddingHorizontal: 13,
     paddingVertical: 7,
+  },
+  seeAllAssetsBtn: {
+    flexDirection: "row",
+    alignItems: "center",
+    alignSelf: "center",
+    paddingVertical: 8,
+    paddingHorizontal: 16,
+    marginTop: 2,
+  },
+  seeAllAssetsTxt: {
+    fontSize: 15,
+    fontWeight: "600",
+    color: "#8B90F5",
   },
   avilableSoonBtnTxt: {
     color: "#FFF",

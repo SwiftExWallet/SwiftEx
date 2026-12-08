@@ -13,7 +13,7 @@ import {
 } from "react-native";
 import { Text } from "react-native-paper";
 import RecieveModal from "./Modals/RecieveModal";
-import { useNavigation } from "@react-navigation/native";
+import { useNavigation, useIsFocused } from "@react-navigation/native";
 import {
   widthPercentageToDP as wp,
   heightPercentageToDP as hp,
@@ -35,6 +35,19 @@ import { getAssetId } from "../utilities/TokenManageHook";
 import { GetWalletTokens, CHAINS } from "../utilities/TokenUtils";
 import CustomInfoProvider from "./exchange/crypto-exchange-front-end-main/src/components/CustomInfoProvider";
 import { colors } from "../Screens/ThemeColorsConfig";
+import { PERPS_ENABLED } from "../perps/config";
+import { usePerpsAvailability } from "../perps/usePerpsAvailability";
+import HomeBanner, { PerpsBanner } from "../perps/components/HomeBanner";
+import SplitFlapText from "./reusables/SplitFlapText";
+import { ENVIRONMENT } from "./constants";
+import { alert as showToast } from "./reusables/Toasts";
+import { Horizon, TransactionBuilder, Operation, Asset, Networks, BASE_FEE } from "@stellar/stellar-sdk/axios";
+import { nativeSign } from "../utilities/NativeSign";
+import { scopedKey } from "../utilities/networkScope";
+import { TESTNET_FUND_TRUSTLINES } from "../utilities/stellarAssets";
+
+const FRIENDBOT_URL = "https://friendbot.stellar.org";
+const TESTNET_HORIZON_URL = "https://horizon-testnet.stellar.org";
 
 if (
   Platform.OS === "android" &&
@@ -58,6 +71,8 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
   const [walletSyncShow, setWalletSyncShow] = useState(false);
   const [pull, setPull] = useState(false);
   const fadeAnim = useRef(new Animated.Value(0)).current;
+  const isFocused = useIsFocused();
+  const { perpsVisible } = usePerpsAvailability(isFocused);
 
   if (Platform.OS === "android") {
     if (UIManager.setLayoutAnimationEnabledExperimental) {
@@ -146,7 +161,7 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
   const mergeWithApiTokens = async (apiTokens) => {
     try {
       const stored = await AsyncStorage.getItem(
-        `${state?.wallet?.address}_${state.STELLAR_PUBLICK_KEY}`,
+        scopedKey(`${state?.wallet?.address}_${state.STELLAR_PUBLICK_KEY}`),
       );
       const savedTokens = stored ? JSON.parse(stored) : [];
       const savedMap = new Map(savedTokens.map((t) => [getAssetId(t), t]));
@@ -228,6 +243,68 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
       }
     } catch (error) {
       return { status: false, messaeg: error };
+    }
+  };
+
+  const [friendbotLoading, setFriendbotLoading] = useState(false);
+  const fundWithFriendbot = async () => {
+    const publicKey = state.STELLAR_PUBLICK_KEY;
+    if (ENVIRONMENT !== "TESTNET" || friendbotLoading) return;
+    if (!publicKey) {
+      showToast("error", "No Stellar wallet found for this account");
+      return;
+    }
+    const server = new Horizon.Server(TESTNET_HORIZON_URL);
+    const loadAccount = () =>
+      server.loadAccount(publicKey).catch((e) => {
+        if (e?.response?.status === 404 || e?.name === "NotFoundError") return null;
+        throw e;
+      });
+    let activated = false;
+    try {
+      setFriendbotLoading(true);
+      let account = await loadAccount();
+      if (!account) {
+        const res = await fetch(`${FRIENDBOT_URL}?addr=${encodeURIComponent(publicKey)}`);
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          throw new Error(body?.detail || "Friendbot could not fund this wallet");
+        }
+        activated = true;
+        account = await loadAccount();
+        if (!account) throw new Error("Account not found after activation, try again");
+      }
+
+      const missing = TESTNET_FUND_TRUSTLINES.filter(
+        (t) => !(account.balances || []).some((b) => b.asset_code === t.code && b.asset_issuer === t.issuer)
+      );
+      if (missing.length > 0) {
+        const builder = new TransactionBuilder(account, {
+          fee: BASE_FEE,
+          networkPassphrase: Networks.TESTNET,
+        });
+        missing.forEach((t) => builder.addOperation(Operation.changeTrust({ asset: new Asset(t.code, t.issuer) })));
+        const tx = builder.setTimeout(60).build();
+        await nativeSign({ type: "stellar_xdr", xdr: tx.toXdr(), submit: true, network: "testnet" });
+      }
+
+      const added = missing.map((t) => t.name).join(" + ");
+      if (activated) {
+        showToast("success", `Wallet activated with 10,000 test XLM${added ? `, trustlines added: ${added}` : ""}`);
+      } else if (added) {
+        showToast("success", `Trustlines added: ${added}`);
+      } else {
+        showToast("success", "Wallet is already active with both USDC trustlines");
+      }
+      await managePullRefresh();
+    } catch (error) {
+      console.error("fundWithFriendbot:", error);
+      const codes = error?.response?.data?.extras?.result_codes;
+      const msg = codes ? JSON.stringify(codes) : error?.message || "Something went wrong";
+      showToast("error", activated ? `Wallet activated, but adding USDC trustlines failed: ${msg}` : msg);
+      if (activated) managePullRefresh();
+    } finally {
+      setFriendbotLoading(false);
     }
   };
 
@@ -318,6 +395,24 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
                 </TouchableOpacity>
 
                 <View style={{ flexDirection: "row", alignItems: "center" }}>
+                  {ENVIRONMENT === "TESTNET" && (
+                    <TouchableOpacity
+                      style={styles.topIconBtn}
+                      disabled={friendbotLoading}
+                      onPress={fundWithFriendbot}
+                    >
+                      {friendbotLoading ? (
+                        <ActivityIndicator size="small" color={themeColors.text} />
+                      ) : (
+                        <Icon
+                          name="water-plus-outline"
+                          type="materialCommunity"
+                          size={24}
+                          color={themeColors.text}
+                        />
+                      )}
+                    </TouchableOpacity>
+                  )}
                   <TouchableOpacity
                     style={styles.topIconBtn}
                     onPress={() => {
@@ -394,13 +489,15 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
                   />
                 </View>
 
-                <Text
+                <SplitFlapText
                   style={[styles.walletBalText, { color: themeColors.text }]}
-                >
-                  {state && state.isTotalInUSDVisible
-                    ? `$${state && state.totalInUSD === undefined ? "0.00" : state.totalInUSD}`
-                    : "$ X.XX"}
-                </Text>
+                  tileColor={themeColors.card}
+                  text={
+                    state && state.isTotalInUSDVisible
+                      ? `$${state && state.totalInUSD === undefined ? "0.00" : state.totalInUSD}`
+                      : "$X.XX"
+                  }
+                />
 
                 {hasChangeData && (
                   <View style={styles.changeRow}>
@@ -518,6 +615,19 @@ const MyHeader2 = ({ title, changeState, state, extended, setExtended }) => {
 
             </View>
             <InvestmentChart />
+            {PERPS_ENABLED && perpsVisible && (
+                  <PerpsBanner theme={theme} onPress={() => navigation.navigate("Perps")} />
+                )}
+                <HomeBanner
+                  theme={theme}
+                  title="Discover"
+                  subtitle="Explore coins, prices & market trends"
+                  icon="explore"
+                  iconType="material"
+                  onPress={() => navigation.navigate("Discover")}
+                />
+                {/* Space so nothing hides behind the floating tab bar */}
+                <View style={{ height: hp(12) }} />
           </View>
         )}
 

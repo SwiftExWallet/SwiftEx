@@ -18,12 +18,14 @@ import { setCurrentWallet } from "../components/Redux/actions/auth";
 import { useNavigationState } from "@react-navigation/native";
 import { useFocusEffect } from "@react-navigation/native";
 import LockAppModal from "./Modals/lockAppModal";
+import { setAppLocked } from "../utils/appLock";
 import useFirebaseCloudMessaging from "./notifications/firebaseNotifications";
 import CustomInfoProvider from "./exchange/crypto-exchange-front-end-main/src/components/CustomInfoProvider";
 import { colors } from "../Screens/ThemeColorsConfig";
 import { GetWalletTokens, CHAINS } from "../utilities/TokenUtils";
 import { getAssetId } from "../utilities/TokenManageHook";
 import { PORTFOLIO_CONFIG, MULTICHAIN_PORTFOLIO } from "../components/Redux/actions/type";
+import { scopedKey } from "../utilities/networkScope";
 
 const Home2 = ({ navigation }) => {
   const state = useSelector((state) => state);
@@ -32,12 +34,13 @@ const Home2 = ({ navigation }) => {
   const dispatch = useDispatch();
   const currentState = useRef(AppState.currentState);
   const [visible, setVisible] = useState(false)
+  useEffect(() => setAppLocked(visible), [visible]); // Perps alert taps wait for the PIN
   const { getToken, requestUserPermission } = useFirebaseCloudMessaging();
   const mergeWithApiTokens = async (apiTokens) => {
     try {
       const currentState = stateRef.current;
       const stored = await AsyncStorageLib.getItem(
-        `${currentState?.wallet?.address}_${currentState.STELLAR_PUBLICK_KEY}`,
+        scopedKey(`${currentState?.wallet?.address}_${currentState.STELLAR_PUBLICK_KEY}`),
       );
       const savedTokens = stored ? JSON.parse(stored) : [];
       const savedMap = new Map(savedTokens.map((t) => [getAssetId(t), t]));

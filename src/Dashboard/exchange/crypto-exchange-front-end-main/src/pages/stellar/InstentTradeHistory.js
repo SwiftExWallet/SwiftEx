@@ -17,6 +17,8 @@ import Ionicons from 'react-native-vector-icons/Ionicons';
 import CustomInfoProvider from '../../components/CustomInfoProvider';
 import { useSelector } from 'react-redux';
 import { colors } from '../../../../../../Screens/ThemeColorsConfig';
+import { HORIZON_URL, TESTNET_TRADE_HISTORY_PAIRS } from "../../../../../../utilities/stellarAssets";
+import { IS_TESTNET } from "../../../../../../utilities/networkScope";
 
 
 
@@ -59,7 +61,7 @@ async function getLiquidityPoolTradeHistory(codeA, issuerA, codeB, issuerB) {
     const [res1, res2] = [assetA, assetB].sort();
 
     // 1. Get Liquidity Pool ID
-    const lpUrl = `https://horizon.stellar.org/liquidity_pools?reserves=${res1},${res2}`;
+    const lpUrl = `${HORIZON_URL}/liquidity_pools?reserves=${res1},${res2}`;
     const { data: lpData } = await axios.get(lpUrl);
     const pool = lpData._embedded.records[0];
 
@@ -71,7 +73,7 @@ async function getLiquidityPoolTradeHistory(codeA, issuerA, codeB, issuerB) {
     const poolId = pool.id;
 
     // 2. Get liquidity_pool_trade effects
-    const tradesUrl = `https://horizon.stellar.org/liquidity_pools/${poolId}/effects?limit=60&order=desc`;
+    const tradesUrl = `${HORIZON_URL}/liquidity_pools/${poolId}/effects?limit=60&order=desc`;
     const { data: tradeData } = await axios.get(tradesUrl);
     const trades = tradeData._embedded.records
     .filter(trade => trade.type === 'liquidity_pool_trade')
@@ -146,7 +148,7 @@ const EmptyState = () => (
 
 const PairSelectionModal = ({ visible, onClose, onSelectPair, currentPair }) => {
   // Predefined pairs - could be expanded
-  const availablePairs = [
+  const availablePairs = IS_TESTNET ? TESTNET_TRADE_HISTORY_PAIRS : [
     { assetA: { code: 'USDC', issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN' }, assetB: { code: 'BTC', issuer: 'GDPJALI4AZKUU2W426U5WKMAT6CN3AJRPIIRYR2YM54TL2GDWO5O2MZM' } },
     { assetA: { code: 'XLM', issuer: '' }, assetB: { code: 'USDC', issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN' } },
     { assetA: { code: 'XLM', issuer: '' }, assetB: { code: 'yXLM', issuer: 'GARDNV3Q7YGT4AKSDF25LT32YSCCW4EV22Y2TV3I2PU2MMXJTEDL5T55' } },
@@ -212,9 +214,11 @@ const InstentTradeHistory = () => {
   const [modalVisible, setModalVisible] = useState(false);
   
   // Default pair
-  const [currentPair, setCurrentPair] = useState({
-    assetA: { code: 'USDC', issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN' }, assetB: { code: 'BTC', issuer: 'GDPJALI4AZKUU2W426U5WKMAT6CN3AJRPIIRYR2YM54TL2GDWO5O2MZM' }
-  });
+  const [currentPair, setCurrentPair] = useState(
+    IS_TESTNET
+      ? TESTNET_TRADE_HISTORY_PAIRS[0]
+      : { assetA: { code: 'USDC', issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN' }, assetB: { code: 'BTC', issuer: 'GDPJALI4AZKUU2W426U5WKMAT6CN3AJRPIIRYR2YM54TL2GDWO5O2MZM' } }
+  );
   
   const fetchData = async () => {
     try {

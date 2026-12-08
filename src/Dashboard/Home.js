@@ -5,7 +5,6 @@ import { setUser, Extend, Collapse } from "../components/Redux/actions/auth";
 import Home2 from "./Home2";
 import Settings from "../../Settings";
 import Ionicons from "react-native-vector-icons/Ionicons";
-import Market from "./Market";
 import { createBottomTabNavigator } from "@react-navigation/bottom-tabs";
 import MyHeader from "./MyHeader";
 import Wallet from "./Wallet";
@@ -18,6 +17,13 @@ import { useIsFocused } from "@react-navigation/native";
 import { HomeView } from "./exchange/crypto-exchange-front-end-main/src/pages/home";
 import Icon from "../icon";
 import { colors } from "../Screens/ThemeColorsConfig";
+import PerpsHome from "../perps/screens/PerpsHome";
+import { usePerpsAvailability } from "../perps/usePerpsAvailability";
+import { usePerpsAlertsBridge } from "../perps/alerts/usePerpsAlertsBridge";
+import { useRwaOrderBridge } from "../rwa/orders/useRwaOrderBridge";
+import { useFundsNotifyBridge } from "../perps/funds/useFundsNotifyBridge";
+import EarnModule from "../earn/EarnModule";
+import { useEarnPositionCount } from "../earn/store";
 
 const Tab = createBottomTabNavigator();
 
@@ -28,6 +34,15 @@ const Dashboard = ({ navigation }) => {
   const dispatch = useDispatch();
   const [extended, setExtended] = useState(extend);
   const [token, setToken] = useState("");
+  // Perps tab shows only when perps is on (and not blocked). Discover is not a tab; it opens from the home banner.
+  const { perpsVisible } = usePerpsAvailability(Focused_screen);
+  // Perps liquidation alerts: foreground uploads + open Perps when an alert is tapped.
+  usePerpsAlertsBridge({ navigation, perpsVisible });
+  // RWA orders: one app-wide watcher + "order settled" notices (tap -> the order, after the PIN).
+  useRwaOrderBridge({ navigation });
+  // Perps deposits / withdrawals: tracked on any screen + notices (tap -> Perps, after the PIN).
+  useFundsNotifyBridge({ navigation, perpsVisible });
+  const earnPositionCount = useEarnPositionCount();
 
   const updateState = () => {
     const data = store.getState();
@@ -91,6 +106,9 @@ const Dashboard = ({ navigation }) => {
 
   return (
     <Tab.Navigator
+  // Rebuild the tabs when Perps availability changes (e.g. country becomes blocked/unknown
+  // while the Perps tab is open) so a hidden Perps tab can never stay on screen.
+  key={perpsVisible ? "tabs-perps" : "tabs-classic"}
   shifting={false}
   screenOptions={({ route }) => ({
         headerShown: false,
@@ -118,6 +136,10 @@ const Dashboard = ({ navigation }) => {
               iconName = focused?"candlestick-chart":"candlestick-chart";
               iconProvider = "material";
               break;
+            case "Perps":
+              iconName = "candlestick-chart";
+              iconProvider = "material";
+              break;
             case "Settings":
               iconName = focused?"settings":"settings-outline";
               iconProvider = "ionicon";
@@ -130,6 +152,10 @@ const Dashboard = ({ navigation }) => {
                   resizeMode="contain"
                 />
               );
+              break;
+            case "Earn":
+              iconName = focused?"analytics":"analytics-outline";
+              iconProvider = "ionicon";
               break;
             default:
               iconName = "ios-home-sharp";
@@ -202,11 +228,23 @@ const Dashboard = ({ navigation }) => {
           unmountOnBlur: true,
         }}
       />
+      {perpsVisible && (
+        <Tab.Screen
+          name="Perps"
+          component={PerpsHome}
+          options={{
+            headerShown: false,
+          }}
+        />
+      )}
       <Tab.Screen
-        name="Discover"
-        component={Market}
+        name="Earn"
+        component={EarnModule}
         options={{
+          tabBarBadge: earnPositionCount > 0 ? earnPositionCount : undefined,
+          tabBarBadgeStyle: { backgroundColor: colors.light.buttonColor, color: "#FFFFFF", fontSize: 11 },
           headerShown: false,
+          tabBarHideOnKeyboard: true,
           unmountOnBlur: true,
         }}
       />

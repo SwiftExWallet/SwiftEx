@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { scopedKey } from "./networkScope";
 
 const LocalTxManager = {
   async saveTx(activeWalletPublicKey, data) {
     try {
-      const key = `walletCrossChainTx${activeWalletPublicKey}`;
+      const key = scopedKey(`walletCrossChainTx${activeWalletPublicKey}`);
       const existingResponse = await this.getWalletTx(activeWalletPublicKey);
       const existingData = existingResponse.status ? existingResponse.data : [];
       const dataWithTimestamp = {
@@ -42,7 +43,7 @@ const LocalTxManager = {
   },
   async getWalletTx(activeWalletPublicKey) {
     try {
-      const key = `walletCrossChainTx${activeWalletPublicKey}`;
+      const key = scopedKey(`walletCrossChainTx${activeWalletPublicKey}`);
       const data = await AsyncStorage.getItem(key);
       if (data) {
         const parsedData = JSON.parse(data);
@@ -81,8 +82,10 @@ const LocalTxManager = {
         return { status: false, message: 'No transactions found' };
       }
 
+      const memoMatches = (tx) =>
+        updateData.depositMemo == null || String(tx.depositMemo ?? "") === String(updateData.depositMemo);
       const updatedData = response.data.map(tx => {
-        if (tx.hash === updateData.hash && tx.chain === updateData.chain) {
+        if (tx.hash === updateData.hash && tx.chain === updateData.chain && memoMatches(tx)) {
           return {
             ...tx,
             status: updateData.status,
@@ -93,7 +96,7 @@ const LocalTxManager = {
         return tx;
       });
 
-      const key = `walletCrossChainTx${activeWalletPublicKey}`;
+      const key = scopedKey(`walletCrossChainTx${activeWalletPublicKey}`);
       await AsyncStorage.setItem(key, JSON.stringify(updatedData));
 
       console.log('Status updated successfully:', updateData);

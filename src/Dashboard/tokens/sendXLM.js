@@ -271,7 +271,7 @@ const SendXLM = (props) => {
               }
           
               const txXDR = transaction.toXdr();
-              const res = await NativeModules.StellarSigner.signTransaction(txXDR);
+              const res = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
               const signedXDR = res?.signedXDR;
               if (!signedXDR || typeof signedXDR !== "string") {
                 throw new Error("Invalid signed XDR");

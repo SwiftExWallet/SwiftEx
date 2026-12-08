@@ -34,6 +34,8 @@ import PnlOverView from "../../../../reusables/PnlOverView";
 import { colors } from "../../../../../Screens/ThemeColorsConfig";
 import Clipboard from "@react-native-clipboard/clipboard";
 import { alert } from "../../../../reusables/Toasts";
+import { TESTNET_CHART_URL } from "../../../../../utilities/stellarAssets";
+import { IS_TESTNET } from "../../../../../utilities/networkScope";
 
 const ACCENT = "#635BFF";
 const GREEN = "#4ADE80";
@@ -77,12 +79,16 @@ export const HomeView = () => {
   const st = useMemo(() => getStyles(theme), [theme]);
   const navigation = useNavigation();
   const focused = useIsFocused();
-  const CHART_API = [
+  const MAINNET_CHART_API = [
     { id: 0, name: "XLM", name_0: "USDC", url: "https://horizon.stellar.lobstr.co/trade_aggregations?base_asset_type=native&counter_asset_type=credit_alphanum4&counter_asset_code=USDC&counter_asset_issuer=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN&start_time=1722320811000&resolution=60000&offset=0&limit=30&order=desc", img_0: 'https://s2.coinmarketcap.com/static/img/coins/64x64/512.png', img: "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png" },
     { id: 1, name: "ETH", name_0: "USDC", url: "https://horizon.stellar.lobstr.co/trade_aggregations?base_asset_type=credit_alphanum4&base_asset_code=ETH&base_asset_issuer=GBFXOHVAS43OIWNIO7XLRJAHT3BICFEIKOJLZVXNT572MISM4CMGSOCC&counter_asset_type=credit_alphanum4&counter_asset_code=USDC&counter_asset_issuer=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN&start_time=1722320811000&resolution=60000&offset=0&limit=30&order=desc", img: "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png", img_0: "https://tokens.pancakeswap.finance/images/0x2170Ed0880ac9A755fd29B2688956BD959F933F8.png" },
     { id: 2, name: "XLM", name_0: "EURC", url: "https://horizon.stellar.lobstr.co/trade_aggregations?base_asset_type=native&counter_asset_type=credit_alphanum4&counter_asset_code=EURC&counter_asset_issuer=GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2&start_time=1722322255000&resolution=60000&offset=0&limit=30&order=desc", img: "https://assets.coingecko.com/coins/images/26045/thumb/euro-coin.png?1655394420", img_0: 'https://s2.coinmarketcap.com/static/img/coins/64x64/512.png' },
     { id: 3, name: "USDC", name_0: "EURC", url: "https://horizon.stellar.org/trade_aggregations?base_asset_type=credit_alphanum4&base_asset_code=USDC&base_asset_issuer=GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN&counter_asset_type=credit_alphanum4&counter_asset_code=EURC&counter_asset_issuer=GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2&start_time=1722229906000&resolution=900000&offset=0&limit=30&order=desc", img: "https://assets.coingecko.com/coins/images/26045/thumb/euro-coin.png?1655394420", img_0: "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png" },
   ]
+
+  const CHART_API = IS_TESTNET
+    ? [{ ...MAINNET_CHART_API[0], url: TESTNET_CHART_URL }]
+    : MAINNET_CHART_API;
 
   const tools = [
     { name: "Manage\nAssets", icon: "grid", provider: "feather", color: "#A855F7" },
@@ -92,14 +98,24 @@ export const HomeView = () => {
     { name: "Import Wallet", icon: "download", provider: "feather", color: "#3B82F6" },
   ];
 
+  const fmtPnlUsd = (v) => {
+    const n = Number(v);
+    if (!Number.isFinite(n)) return "$0.00";
+    return `${n < 0 ? "-" : ""}$${Math.abs(n).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+  };
   const PnlOverViewConfig = [
-    { label: `USDC Spent`, val: `$${pnl?.usdcSpent || "0"}`, icon: 'cloud-upload-outline', color: '#6366f1' },
-    { label: `USDC Received`, val: `$${pnl?.usdcReceived || "0"}`, icon: 'cloud-download-outline', color: '#8b5cf6' },
-    { label: `Total Trades`, val: `${pnl?.tradeCount || "0"}`, icon: 'swap-horizontal-outline', color: '#ec4899' },
-    { label: `Total Positions`, val: `${pnl?.positionCount || "0"}`, icon: 'folder-open-outline', color: '#f59e0b' },
-    { label: `Net USDC Flow`, val: `${pnl?.netUSDCFlow || "0"}`, icon: 'git-compare-outline', color: '#06b6d4' },
-    { label: `Total Realized`, val: `${pnl?.totalRealized || "0"}`, icon: 'cash-outline', color: '#10b981' },
-    { label: `Total Unrealized`, val: `${pnl?.totalUnrealized || "0"}`, icon: 'trending-up-outline', color: '#3b82f6' },
+    { label: `USDC Spent`, val: fmtPnlUsd(pnl?.usdcSpent), icon: 'cloud-upload-outline', color: '#6366f1' },
+    { label: `USDC Received`, val: fmtPnlUsd(pnl?.usdcReceived), icon: 'cloud-download-outline', color: '#8b5cf6' },
+    { label: `Total Trades`, val: `${pnl?.tradeCount ?? pnl?.rawCount ?? pnl?.trades?.length ?? 0}`, icon: 'swap-horizontal-outline', color: '#ec4899' },
+    { label: `Total Positions`, val: `${pnl?.positionCount ?? pnl?.positions?.length ?? 0}`, icon: 'folder-open-outline', color: '#f59e0b' },
+    { label: `Net USDC Flow`, val: fmtPnlUsd(pnl?.netUSDCFlow), icon: 'git-compare-outline', color: '#06b6d4' },
+    { label: `Total Realized`, val: fmtPnlUsd(pnl?.totalRealized), icon: 'cash-outline', color: '#10b981' },
+    { label: `Total Unrealized`, val: fmtPnlUsd(pnl?.totalUnrealized), icon: 'trending-up-outline', color: '#3b82f6' },
+    ...(pnl?.defiPositions?.length ? [
+      { label: `DeFi Deposited`, val: fmtPnlUsd(pnl?.defiUsdcDeposited), icon: 'layers-outline', color: '#14b8a6' },
+      { label: `DeFi Withdrawn`, val: fmtPnlUsd(pnl?.defiUsdcWithdrawn), icon: 'exit-outline', color: '#0ea5e9' },
+      { label: `DeFi Value`, val: fmtPnlUsd(pnl.defiPositions.reduce((s, p) => s + (Number(p?.currentValue) || 0), 0)), icon: 'wallet-outline', color: '#22c55e' },
+    ] : []),
   ]
 
   const getData = useCallback(() => {
@@ -138,10 +154,10 @@ export const HomeView = () => {
   useEffect(() => { if (focused) fetchOrders(); }, [focused, fetchOrders]);
   const nav = (i) => { [() => navigation.navigate("newOffer_modal"), () =>
       navigation.navigate("Bridge", {
-        tabs: ENVIRONMENT==="TESTNET"?["depositCCTP"]:["deposit"],
+        tabs: ENVIRONMENT==="TESTNET"?["depositCCTP"]:["deposit","depositCCTP"],
         title: "Bridge",
       }), () => navigation.navigate("Bridge", {
-        tabs: ENVIRONMENT==="TESTNET"?["withdrawCCTP"]:["withdraw"],
+        tabs: ENVIRONMENT==="TESTNET"?["withdrawCCTP"]:["withdraw","withdrawCCTP"],
         title: "Bridge",
       })][i]?.(); };
   const toolNav = (i) => { [() => navigation.navigate("Assets_manage"), () => navigation.navigate("payout"), () => navigation.navigate("StellarOffers"), () => navigation.navigate("StellarTransactions"), () => navigation.navigate("WalletNetworkSelection", { selectionType: "importForSetupedApp", backScreenName: "ExchangeHome" }),][i]?.(); };

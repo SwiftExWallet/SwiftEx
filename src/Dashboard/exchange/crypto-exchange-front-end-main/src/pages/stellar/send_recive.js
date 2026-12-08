@@ -241,7 +241,7 @@ const send_recive = ({route}) => {
       .build();
 
     const prepared = await rpcServer.prepareTransaction(transaction);
-    const signed = await NativeModules.StellarSigner.signTransaction(prepared.toXdr());
+    const signed = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(prepared.toXdr(), "testnet") : NativeModules.StellarSigner.signTransaction(prepared.toXdr()));
     if (signed?.signedXDR) {
       return StellarSdk.TransactionBuilder.fromXdr(
         signed.signedXDR,
@@ -406,7 +406,7 @@ const send_recive = ({route}) => {
         return;
       }
       const txXDR = transaction.toXdr();
-      const signedTx = await NativeModules.StellarSigner.signTransaction(txXDR);
+      const signedTx = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
       const signedXDR = signedTx?.signedXDR;
       if (!signedXDR || typeof signedXDR !== "string") {
         throw new Error("Invalid signed XDR");

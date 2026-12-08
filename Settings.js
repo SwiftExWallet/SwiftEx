@@ -37,6 +37,12 @@ import {
   getTransactionAuthEnabled,
   setTransactionAuthEnabled,
 } from "./src/utilities/transactionAuth";
+import {
+  getAppEnvironment,
+  setAppEnvironmentAndRestart,
+  MAINNET,
+  TESTNET,
+} from "./src/utilities/appEnvironment";
 
 const Settings = (props) => {
   const navi = useNavigation();
@@ -52,6 +58,37 @@ const Settings = (props) => {
   const [notificationLoading,setNotificationLoading] = useState(false);
   const [transactionAuthEnabled, setTransactionAuthState] = useState(false);
   const [transactionAuthLoading, setTransactionAuthLoading] = useState(false);
+  const isTestnet = getAppEnvironment() === TESTNET;
+  const [networkSwitching, setNetworkSwitching] = useState(false);
+  const SettingsBody = isTestnet ? ScrollView : React.Fragment;
+  const settingsBodyProps = isTestnet
+    ? { style: { flex: 1 }, contentContainerStyle: { paddingBottom: hp(4) }, showsVerticalScrollIndicator: false }
+    : {};
+
+  const handleTestnetToggle = () => {
+    const next = isTestnet ? MAINNET : TESTNET;
+    NativeAlert.alert(
+      isTestnet ? "Switch to Mainnet?" : "Switch to Testnet?",
+      isTestnet
+        ? "The app will restart on Mainnet. Real funds will be used."
+        : "The app will restart on Testnet. Balances and transactions will use test networks only.",
+      [
+        { text: "Cancel", style: "cancel" },
+        {
+          text: "Switch & Restart",
+          onPress: async () => {
+            try {
+              setNetworkSwitching(true);
+              await setAppEnvironmentAndRestart(next);
+            } catch (error) {
+              setNetworkSwitching(false);
+              alert("error", error?.message || "Unable to switch network");
+            }
+          },
+        },
+      ]
+    );
+  };
 
   const notificationPermissionStatus = async () => {
     try {
@@ -170,8 +207,9 @@ const Settings = (props) => {
   }
 
   return (
-    <View style={{ backgroundColor: theme.bg, height: hp(100) }}>
+    <View style={isTestnet ? { backgroundColor: theme.bg, flex: 1 } : { backgroundColor: theme.bg, height: hp(100) }}>
       <Wallet_screen_header elementestID={"setting_back"} title="Settings" onLeftIconPress={() => navi.goBack()} />
+      <SettingsBody {...settingsBodyProps}>
       <View style={[styles.multicardContainer, { backgroundColor: theme.cardBg }]}>
         <TouchableOpacity
           style={[styles.card, { borderBottomColor: theme.inactiveTx }]}
@@ -313,6 +351,28 @@ const Settings = (props) => {
           </View>
         </View>
 
+        <View style={[styles.cardWithToggel, { borderBottomColor: theme.inactiveTx }]}>
+          <View style={{ flexDirection: "row", alignItems: "center", flex: 1 }}>
+            <View style={styles.iconCon}>
+              <Icon type={"materialCommunity"} name={"test-tube"} size={31} color={"#4052D6"} />
+            </View>
+            <Text style={[styles.text, { color: theme.headingTx, flexShrink: 1 }]}>Testnet</Text>
+          </View>
+          <View style={Platform.OS == "android" ? { paddingRight: wp(2) } : { paddingRight: wp(3.5) }}>
+            {networkSwitching ? (
+              <ActivityIndicator color={"green"} size={"small"} />
+            ) : (
+              <ToggleSwitch
+                isOn={isTestnet}
+                onColor="green"
+                offColor="gray"
+                size="small"
+                onToggle={handleTestnetToggle}
+              />
+            )}
+          </View>
+        </View>
+
         <TouchableOpacity
           style={[styles.card, { borderBottomColor: theme.inactiveTx }]}
           onPress={async () => {
@@ -349,6 +409,7 @@ const Settings = (props) => {
         </TouchableOpacity>
 
       </View>
+      </SettingsBody>
 
       <Modal
         animationType="slide"

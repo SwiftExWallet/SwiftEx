@@ -179,7 +179,7 @@ async function ExecuteAquariusSwap({
                 .setTimeout(300)
                 .build();
 
-            const signedTrust =await NativeModules.StellarSigner.signTransaction(trustTx.toXdr());
+            const signedTrust =await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(trustTx.toXdr(), "testnet") : NativeModules.StellarSigner.signTransaction(trustTx.toXdr()));
             const signedXDR = signedTrust?.signedXDR;
             if (!signedXDR || typeof signedXDR !== "string") {
                 throw new Error("Invalid signed XDR");
@@ -211,7 +211,7 @@ async function ExecuteAquariusSwap({
         swapTx = await soroban.prepareTransaction(swapTx);
 
         const txXDR = swapTx.toXdr();
-        const signedTx = await NativeModules.StellarSigner.signTransaction(txXDR);
+        const signedTx = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
         const signedXDR = signedTx?.signedXDR;
         if (!signedXDR || typeof signedXDR !== "string") {
             throw new Error("Invalid signed XDR");
