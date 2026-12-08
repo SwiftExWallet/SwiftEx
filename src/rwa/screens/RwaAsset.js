@@ -13,10 +13,11 @@ import { loadPrices, getCachedPrice, loadHistory } from "../api/prices";
 import { evmBalances, stellarBalances, readMultiplier } from "../api/balances";
 import { assetMarketStatus } from "../utils/marketHours";
 import { loadXStatuses, getCachedXStatus } from "../api/xstocksStatus";
-import { fmtUsd, fmtPct, fmtAmount, fromUnits } from "../utils/amounts";
+import { fmtUsd, fmtPct, fromUnits, fmtBalance, fmtBalanceUsd } from "../utils/amounts";
+import { startLoad } from "../utils/loader";
 import { stellarSwapParams } from "../utils/stellarTokens";
 import { CHAIN_INFO } from "../config";
-import { closedText, fmtHolding, isDust } from "../utils/swapForm";
+import { closedText, isDust } from "../utils/swapForm";
 import Icon from "../../icon";
 import { useRwaTheme, RwaLogo, RwaHeader } from "../components/ui";
 
@@ -71,62 +72,67 @@ const RwaAsset = () => {
   const [mult, setMult] = useState(null);
   const [xs, setXs] = useState(null);
   const [about, setAbout] = useState(true); // About details open by default (tap to collapse)
+  const [priceErr, setPriceErr] = useState(false);
+  const [retry, setRetry] = useState({ price: 0, chart: 0, balance: 0 }); // bump = load again
+  const again = (what) => setRetry((r) => ({ ...r, [what]: r[what] + 1 }));
+  const balVisible = useSelector((s) => !!(s && s.isTotalInUSDVisible));
 
   useEffect(() => {
     if (checked && !allowed) navigation.goBack();
   }, [checked, allowed, navigation]);
 
+  // Each part loads on its own and ends in data, a cached value, or an error with Retry.
   const key = group ? llamaKey(group.primary) : null;
   useEffect(() => {
-    if (!key) return;
-    loadPrices([key]).then(() => setPrice(getCachedPrice(key)));
-  }, [key]);
+    if (!key) return undefined;
+    setPriceErr(false);
+    return startLoad(() => loadPrices([key]).then(() => getCachedPrice(key)), {
+      onData: (p) => {
+        setPrice(p);
+        setPriceErr(!p); // no entry = the request failed (a known "no price" is { price: null })
+      },
+      onError: () => {
+        setPrice(getCachedPrice(key));
+        setPriceErr(true);
+      },
+    });
+  }, [key, retry.price]);
 
   useEffect(() => {
     if (!key) return undefined;
-    let alive = true;
     setCandles(null);
     setChartErr(false);
-    loadHistory(key, range)
-      .then((d) => alive && setCandles(d))
-      .catch(() => alive && setChartErr(true));
-    return () => {
-      alive = false;
-    };
-  }, [key, range]);
+    return startLoad(() => loadHistory(key, range), { onData: setCandles, onError: () => setChartErr(true) });
+  }, [key, range, retry.chart]);
 
   useEffect(() => {
     if (!group || !focused) return undefined;
     let alive = true;
-    const run = async () => {
-      try {
-        const out = {};
-        for (const c of group.chains) {
-          const a = group.byChain[c];
-          if (c === "XLM") {
-            // eslint-disable-next-line no-await-in-loop
-            const b = stellar ? await stellarBalances(stellar, [a]) : {};
-            out[c] = b[a.id] || "0";
-          } else {
-            // eslint-disable-next-line no-await-in-loop
-            const b = evm ? await evmBalances(c, evm, [a]) : {};
-            out[c] = b[a.id] ? fromUnits(b[a.id], a.decimals) : "0";
-          }
-        }
-        if (alive) setHolding(out);
-      } catch (e) {
-        if (alive) setHolding(null);
+    // Chains in parallel (they were read one after another, so a slow RPC on the first chain
+    // delayed the rest). 20 s: room for one dead RPC (12 s) plus the fallback.
+    const readChain = async (c) => {
+      const a = group.byChain[c];
+      if (c === "XLM") {
+        const b = stellar ? await stellarBalances(stellar, [a]) : {};
+        return [c, b[a.id] || "0"];
       }
+      const b = evm ? await evmBalances(c, evm, [a]) : {};
+      return [c, b[a.id] ? fromUnits(b[a.id], a.decimals) : "0"];
     };
-    run();
+    const cancel = startLoad(() => Promise.all(group.chains.map(readChain)), {
+      timeoutMs: 20000,
+      onData: (pairs) => setHolding(Object.fromEntries(pairs)),
+      onError: () => setHolding(null),
+    });
     readMultiplier(group.primary).then((m) => alive && setMult(m));
     if (group.issuer === "xstocks") {
       loadXStatuses([group.symbol]).then(() => alive && setXs(getCachedXStatus(group.symbol)));
     }
     return () => {
       alive = false;
+      cancel();
     };
-  }, [group, focused, evm, stellar]);
+  }, [group, focused, evm, stellar, retry.balance]);
 
   const status = useMemo(() => {
     if (!group) return null;
@@ -180,6 +186,12 @@ const RwaAsset = () => {
           ) : null}
           {closed ? <Text style={[styles.closed, { color: theme.inactiveTx }]}>  ·  {closed === "Paused" ? "Trading paused" : closed}</Text> : null}
         </View>
+        {priceErr && !(price && price.price != null) ? (
+          <TouchableOpacity accessibilityRole="button" onPress={() => again("price")} style={styles.retryRow}>
+            <Text style={[styles.muted, { color: theme.inactiveTx }]}>Couldn't load the price. </Text>
+            <Text style={[styles.retry, { color: theme.buttonColor }]}>Retry</Text>
+          </TouchableOpacity>
+        ) : null}
 
         <View style={styles.chart}>
           {candles ? (
@@ -189,7 +201,10 @@ const RwaAsset = () => {
               <Text style={[styles.muted, { color: theme.inactiveTx }]}>No price history yet.</Text>
             )
           ) : chartErr ? (
-            <Text style={[styles.muted, { color: theme.inactiveTx }]}>Couldn't load the chart.</Text>
+            <TouchableOpacity accessibilityRole="button" onPress={() => again("chart")} style={styles.cardRow}>
+              <Text style={[styles.muted, { color: theme.inactiveTx }]}>Couldn't load the chart. </Text>
+              <Text style={[styles.retry, { color: theme.buttonColor }]}>Retry</Text>
+            </TouchableOpacity>
           ) : (
             <ActivityIndicator color={theme.buttonColor} />
           )}
@@ -206,12 +221,17 @@ const RwaAsset = () => {
           <View style={[styles.card, { backgroundColor: theme.cardBg }]}>
             <Text style={[styles.cardLabel, { color: theme.inactiveTx }]}>Your balance</Text>
             <View style={styles.balRow}>
-              <Text style={[styles.balUsd, { color: theme.headingTx }]}>{holdValue != null ? fmtUsd(holdValue) : "—"}</Text>
+              <Text style={[styles.balUsd, { color: theme.headingTx }]}>{holdValue != null ? fmtBalanceUsd(holdValue, balVisible) : "—"}</Text>
               <Text style={[styles.balAmt, { color: theme.inactiveTx }]}>
-                {fmtHolding(total, 6)} {group.symbol}
+                {fmtBalance(total, balVisible)} {group.symbol}
               </Text>
             </View>
           </View>
+        ) : holding === null ? (
+          <TouchableOpacity accessibilityRole="button" onPress={() => again("balance")} style={[styles.card, styles.cardRow, { backgroundColor: theme.cardBg }]}>
+            <Text style={[styles.muted, { color: theme.inactiveTx }]}>Couldn't load your balance. </Text>
+            <Text style={[styles.retry, { color: theme.buttonColor }]}>Retry</Text>
+          </TouchableOpacity>
         ) : null}
 
         <TouchableOpacity accessibilityRole="button" accessibilityState={{ expanded: about }} onPress={() => setAbout(!about)} style={styles.aboutHead}>
@@ -225,7 +245,7 @@ const RwaAsset = () => {
             {group.underlying ? <Info label="Tracks" value={group.underlying} theme={theme} /> : null}
             {status ? <Info label="Market" value={status.label} theme={theme} /> : null}
             {multiChain && holding
-              ? group.chains.map((c) => <Info key={`b${c}`} label={`Balance on ${CHAIN_INFO[c].label}`} value={fmtAmount(holding[c] || "0", 6)} theme={theme} />)
+              ? group.chains.map((c) => <Info key={`b${c}`} label={`Balance on ${CHAIN_INFO[c].label}`} value={fmtBalance(holding[c] || "0", balVisible)} theme={theme} />)
               : null}
             {group.chains.map((c) => {
               const a = group.byChain[c];
@@ -276,6 +296,9 @@ const styles = StyleSheet.create({
   closed: { fontSize: 13 },
   chart: { height: 180, marginHorizontal: 16, marginTop: 14, alignItems: "center", justifyContent: "center" },
   muted: { fontSize: 13 },
+  retryRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap", marginHorizontal: 16, marginTop: 4 },
+  retry: { fontSize: 13, fontWeight: "700" },
+  cardRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
   ranges: { flexDirection: "row", justifyContent: "center", marginTop: 8 },
   rangeBtn: { paddingHorizontal: 16, paddingVertical: 6, borderRadius: 10, marginHorizontal: 4 },
   rangeTxt: { fontSize: 13, fontWeight: "700" },

@@ -84,6 +84,13 @@ export const nativeCostText = (weiString, nativeSymbol, nativeUsd) => {
   return `≈${fmtSig(n, 2)} ${nativeSymbol}${usdTxt}`;
 };
 
+// Balances (what the wallet holds) look exactly like the wallet home token list
+// (src/Dashboard/InvestmentChart.js renderTokens, which formats inline and has no shared helper):
+// amount = parseFloat(balance).toFixed(3), value = "$" + (amount * price).toFixed(2), and
+// "X.XXX" / "$X.XX" when the user hid balances (Redux isTotalInUSDVisible, the eye on home).
+export const fmtBalance = (amount, visible = true) => (visible ? (parseFloat(amount) || 0).toFixed(3) : "X.XXX");
+export const fmtBalanceUsd = (usd, visible = true) => (visible ? `$${(Number(usd) || 0).toFixed(2)}` : "$X.XX");
+
 export const fmtPct = (n) => {
   const v = Number(n);
   if (!Number.isFinite(v)) return "—";

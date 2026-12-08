@@ -8,8 +8,8 @@ import { buildGroups, partitionGroups, listRows, CHIPS, CHIP_LABELS } from "../d
 import { loadPrices, getCachedPrice } from "../api/prices";
 import { loadXStatuses, getCachedXStatus } from "../api/xstocksStatus";
 import { assetMarketStatus } from "../utils/marketHours";
-import { closedText, fmtHolding, isDust } from "../utils/swapForm";
-import { fmtUsd, fmtPct } from "../utils/amounts";
+import { closedText, isDust } from "../utils/swapForm";
+import { fmtUsd, fmtPct, fmtBalance, fmtBalanceUsd } from "../utils/amounts";
 import { useRwaHoldings } from "../hooks/useRwaHoldings";
 import { hasAttested, saveAttestation } from "../storage/attestation";
 import AttestationSheet from "../components/AttestationSheet";
@@ -120,7 +120,8 @@ const RwaHome = () => {
   // Only orders still in progress are shown here (finished ones show in the trade's success sheet).
   const openOrders = useMemo(() => orders.filter((o) => !isFinal(o.stage) && (!o.expiresAt || Date.now() <= o.expiresAt)).slice(0, 2), [orders]);
   const filledCount = orders.filter((o) => o.stage === "filled").length;
-  const { holdings, loading: holdLoading } = useRwaHoldings(assets, evm, stellar, focused && attest === true, filledCount);
+  const balVisible = useSelector((s) => !!(s && s.isTotalInUSDVisible));
+  const { holdings, loading: holdLoading, error: holdError, retry: retryHoldings } = useRwaHoldings(assets, evm, stellar, focused && attest === true, filledCount);
   // Holdings per group (sum over chains, human units).
   const held = useMemo(() => {
     const out = [];
@@ -166,13 +167,23 @@ const RwaHome = () => {
                 <RwaLogo asset={g} size={32} theme={theme} />
                 <View style={styles.rowMid}>
                   <Text style={[styles.sym, { color: theme.headingTx }]}>{g.symbol}</Text>
-                  <Text style={[styles.name, { color: theme.inactiveTx }]}>{fmtHolding(total, 6)}</Text>
+                  <Text style={[styles.name, { color: theme.inactiveTx }]} numberOfLines={1}>{g.name}</Text>
                 </View>
-                <Text style={[styles.holdVal, { color: theme.headingTx }]}>{value != null ? fmtUsd(value) : "—"}</Text>
+                {/* Same layout as the wallet home token list: amount on top, USD value under it. */}
+                <View style={styles.rowRight}>
+                  <Text style={[styles.holdVal, { color: theme.headingTx }]}>{fmtBalance(total, balVisible)}</Text>
+                  <Text style={[styles.holdUsd, { color: theme.inactiveTx }]}>{value != null ? fmtBalanceUsd(value, balVisible) : "—"}</Text>
+                </View>
               </TouchableOpacity>
             );
           })}
         </View>
+      ) : null}
+      {!holdLoading && holdError ? (
+        <TouchableOpacity accessibilityRole="button" onPress={retryHoldings} style={[styles.block, styles.retryRow]}>
+          <Text style={[styles.name, { color: theme.inactiveTx }]}>Couldn't load your holdings. </Text>
+          <Text style={[styles.retry, { color: theme.buttonColor }]}>Retry</Text>
+        </TouchableOpacity>
       ) : null}
       {openOrders.map((o) => (
         <TouchableOpacity
@@ -263,6 +274,9 @@ const styles = StyleSheet.create({
   emptyList: { textAlign: "center", marginTop: 30, fontSize: 13 },
   holdRow: { flexDirection: "row", alignItems: "center", paddingVertical: 8 },
   holdVal: { fontSize: 15, fontWeight: "700", textAlign: "right" },
+  holdUsd: { fontSize: 12, marginTop: 2, textAlign: "right" },
+  retryRow: { flexDirection: "row", alignItems: "center", flexWrap: "wrap" },
+  retry: { fontSize: 12, fontWeight: "700", marginTop: 2 },
   pending: { flexDirection: "row", alignItems: "center", marginHorizontal: 16, marginBottom: 10, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
   pendingTxt: { flex: 1, fontSize: 14, fontWeight: "700", marginLeft: 10 },
   pendingSub: { fontSize: 12 },
