@@ -191,6 +191,17 @@ const load = () => {
   return loadPromise;
 };
 
+// For the app-wide funds watcher (perps/funds): same as the deposit tracker's.
+export const getWithdrawRecord = () => record;
+export const subscribeWithdraw = (fn) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+export const loadWithdraw = () => load();
+export const markWithdrawNotified = (startedAt, fields) => {
+  if (record && record.startedAt === startedAt) patch(fields);
+};
+
 export const useWithdrawTracker = () => {
   const [r, setR] = useState(record);
   useEffect(() => {

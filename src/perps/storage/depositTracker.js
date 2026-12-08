@@ -205,11 +205,10 @@ const trackDeposit = async () => {
 };
 
 const CHECK_FAILED_TEXT = "Couldn't check your wallet. Check your connection and try again.";
+export const UNKNOWN_STATUS_TEXT = "Your last deposit's status is still unknown. Don't deposit again yet — check your wallet or the explorer.";
 const blockReason = async (user, chain) => {
   if (isDepositActive(record)) {
-    return record.unknownStatus
-      ? "Your last deposit's status is still unknown. Don't deposit again yet — check your wallet or the explorer."
-      : "A deposit is already in progress. Wait until it's done.";
+    return record.unknownStatus ? UNKNOWN_STATUS_TEXT : "A deposit is already in progress. Wait until it's done.";
   }
   const [latest, pending] = await Promise.all([
     getLatestNonce(user, chain).catch(() => null),
@@ -494,6 +493,17 @@ const load = () => {
 
 // Tests only: simulate an app relaunch (load the stored record) without React.
 export const __test = { load: () => load() };
+
+// For the app-wide funds watcher (perps/funds): follow the record without React, load a saved
+// record after a relaunch, and note that a notice was shown (no effect on the deposit itself).
+export const subscribeDeposit = (fn) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+export const loadDeposit = () => load();
+export const markDepositNotified = (startedAt, fields) => {
+  if (record && record.startedAt === startedAt) patch(fields);
+};
 
 // { record, active, finished }
 export const useDepositTracker = () => {
