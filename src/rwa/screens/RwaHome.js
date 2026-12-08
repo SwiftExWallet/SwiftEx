@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { View, Text, TextInput, FlatList, TouchableOpacity, StyleSheet, ActivityIndicator } from "react-native";
 import { useSelector } from "react-redux";
-import { useIsFocused, useNavigation } from "@react-navigation/native";
+import { useIsFocused, useNavigation, useRoute } from "@react-navigation/native";
 import { useRwaAvailability } from "../useRwaAvailability";
 import { llamaKey } from "../data/assets";
 import { buildGroups, partitionGroups, listRows, CHIPS, CHIP_LABELS } from "../data/groups";
@@ -38,6 +38,7 @@ const AssetRow = React.memo(({ group, theme, price, closed, onPress }) => (
 
 const RwaHome = () => {
   const navigation = useNavigation();
+  const route = useRoute();
   const theme = useRwaTheme();
   const focused = useIsFocused();
   const state = useSelector((s) => s);
@@ -62,6 +63,17 @@ const RwaHome = () => {
       alive = false;
     };
   }, [evm]);
+
+  // Opened from a wallet-home RWA token before the attestation was accepted (rwa/data/tokenLink):
+  // once it is, go on to that asset (replacing this screen, so Back returns to the wallet).
+  const openKey = route && route.params ? route.params.openKey : null;
+  const forwarded = useRef(false);
+  useEffect(() => {
+    if (!openKey || forwarded.current || attest !== true || !rwaVisible) return;
+    forwarded.current = true;
+    if (navigation.replace) navigation.replace("RwaAsset", { key: openKey });
+    else navigation.navigate("RwaAsset", { key: openKey });
+  }, [openKey, attest, rwaVisible, navigation]);
 
   useEffect(() => {
     if (!focused) return undefined;
