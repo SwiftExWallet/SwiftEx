@@ -57,8 +57,46 @@ const ERC20 = new ethers.utils.Interface([
   "function balanceOf(address) view returns (uint256)",
   "function allowance(address owner, address spender) view returns (uint256)",
 ]);
-const MC = ["function aggregate3((address target, bool allowFailure, bytes callData)[] calls) view returns ((bool success, bytes returnData)[])"];
 const CHUNK = 200;
+
+// Multicall3 aggregate3 with balanceOf(wallet) for every token, encoded by hand. The holdings scan
+// sends ~4,000 calls; ethers' generic ABI coder needed ~170 ms of JS per 200 calls on the emulator,
+// which blocked taps on the RWA list for seconds. Byte-for-byte the same as ethers (unit tested).
+const word = (hex) => hex.padStart(64, "0");
+const AGGREGATE3 = "82ad56cb"; // aggregate3((address,bool,bytes)[])
+const BALANCE_OF = "70a08231"; // balanceOf(address)
+export const encodeBalanceCalls = (tokens, wallet) => {
+  const n = tokens.length;
+  const callData = `${BALANCE_OF}${word(wallet.slice(2).toLowerCase())}`.padEnd(128, "0"); // 36 bytes, padded to 64
+  const tupleBytes = 32 * 4 + 64; // target, allowFailure, offset, length, data
+  let heads = "";
+  let tails = "";
+  tokens.forEach((t, i) => {
+    heads += word((n * 32 + i * tupleBytes).toString(16));
+    tails += word(t.slice(2).toLowerCase()) + word("1") + word("60") + word("24") + callData;
+  });
+  return `0x${AGGREGATE3}${word("20")}${word(n.toString(16))}${heads}${tails}`;
+};
+
+// Decode aggregate3's (bool success, bytes returnData)[] result -> [{ success, returnData }].
+export const decodeAggregate3 = (hex) => {
+  const h = hex.startsWith("0x") ? hex.slice(2) : hex;
+  const at = (byte) => parseInt(h.slice(byte * 2, byte * 2 + 64), 16);
+  const base = at(0);
+  const n = at(base);
+  const start = base + 32;
+  const out = [];
+  for (let i = 0; i < n; i += 1) {
+    const tuple = start + at(start + i * 32);
+    const data = tuple + at(tuple + 32);
+    const len = at(data);
+    out.push({ success: at(tuple) === 1, returnData: `0x${h.slice((data + 32) * 2, (data + 32 + len) * 2)}` });
+  }
+  return out;
+};
+
+// Let the UI handle taps between chunks of a long scan.
+const yieldToUi = () => new Promise((resolve) => setTimeout(resolve, 0));
 
 // { [assetId]: "raw units string" } for assets with a non-zero balance on one EVM chain.
 // Each chunk falls back to the next RPC on its own; a chunk failing everywhere throws.
@@ -71,10 +109,17 @@ export const evmBalances = async (chain, wallet, assets) => {
   // 2 chunks at a time (keeps public RPCs happy; ~1s per chunk).
   for (let i = 0; i < chunks.length; i += 2) {
     // eslint-disable-next-line no-await-in-loop
+    if (i > 0) await yieldToUi();
+    // eslint-disable-next-line no-await-in-loop
     await Promise.all(
       chunks.slice(i, i + 2).map(async (part) => {
-        const calls = part.map((a) => ({ target: a.address, allowFailure: true, callData: ERC20.encodeFunctionData("balanceOf", [wallet]) }));
-        const res = await withRpc(chain, (provider) => new ethers.Contract(MULTICALL3, MC, provider).aggregate3(calls));
+        const data = encodeBalanceCalls(part.map((a) => a.address), wallet);
+        // A malformed answer counts as a failed RPC, so the next one is tried.
+        const res = await withRpc(chain, async (provider) => {
+          const r = decodeAggregate3(await provider.call({ to: MULTICALL3, data }));
+          if (r.length !== part.length) throw new Error("bad multicall answer");
+          return r;
+        });
         res.forEach((r, j) => {
           if (!r.success || !r.returnData || r.returnData === "0x") return;
           const v = ethers.BigNumber.from(r.returnData);
