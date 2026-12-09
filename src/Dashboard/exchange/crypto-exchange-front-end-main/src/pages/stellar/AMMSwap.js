@@ -39,9 +39,8 @@ import { getSafeErrorMessage } from '../../../../../../utilities/errorSanitizer'
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ShortTermStorage from '../../../../../../utilities/ShortTermStorage';
 import { PPOST, proxyRequest } from '../../api';
+import { isContractId, toSoroswapSlippageBps, getSoroswapContract, normalizeSoroswapQuote, pickBestRoute, isSameToken } from './swapRouting';
 import { SRBRPC } from '../../ExchangeConstants';
-
-const isContractId = (value) => typeof value === 'string' && value.length === 56 && value.startsWith('C');
 
 const SOROSWAP_NETWORK = ENVIRONMENT === 'TESTNET' ? 'TESTNET' : 'MAINNET';
 const SOROSWAP_PASSPHRASE =
@@ -63,27 +62,6 @@ const getArchivedFootprintKeys = (transaction) => {
   if (!indexes || !indexes.length) return [];
   const readWrite = sorobanData.resources?.footprint?.readWrite || [];
   return indexes.map((i) => readWrite[Number(i)]).filter(Boolean);
-};
-
-const toSoroswapSlippageBps = (slippage) => {
-  const bps = Math.round(parseFloat(slippage) * 100);
-  return Number.isInteger(bps) && bps >= 1 && bps <= 500 ? bps : undefined;
-};
-
-const getSoroswapContract = (token) => {
-  if (!token) return null;
-  if (isContractId(token.contract)) return token.contract;
-
-  try {
-    const asset =
-      token.code === 'XLM' && !token.issuer
-        ? StellarSdk.Asset.native()
-        : new StellarSdk.Asset(token.code, token.issuer);
-    return asset.contractId(SOROSWAP_PASSPHRASE);
-  } catch (error) {
-    console.warn('Soroswap contract id unavailable for', token?.code, error?.message);
-    return null;
-  }
 };
 
 const toDisplay = (raw, decimals = 7) => {
@@ -491,7 +469,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
         optionalSlippage
       );
 
-      if (soroswapRes?.status === true) {
+      if (pickBestRoute({ soroswap: soroswapRes })) {
         console.log('Using Soroswap quote');
 
         setshowReverse(false);
@@ -557,48 +535,18 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
         }
       }
 
-      const sdexAmount =
-        res?.status === true
-          ? parseFloat(res?.destination?.amount)
-          : null;
+      const best = pickBestRoute({ aquarius: aquariusRes, sdex: res });
 
-      const aquariusAmount =
-        aquariusRes?.status === true
-          ? parseFloat(
-            aquariusRes?.destination?.amount
-          )
-          : null;
-
-      if (
-        aquariusAmount !== null &&
-        (
-          sdexAmount === null ||
-          aquariusAmount > sdexAmount
-        )
-      ) {
+      if (best) {
         setshowReverse(false);
 
-        setexchangeRes(aquariusRes);
+        setexchangeRes(best.res);
 
         setToAmount(
-          aquariusRes?.destination?.amount
+          best.res?.destination?.amount
         );
 
-        setActiveProvider('Aquarius');
-
-        return;
-      }
-
-      if (sdexAmount !== null) {
-        setshowReverse(false);
-
-        setexchangeRes(res);
-
-        setToAmount(
-          res?.destination?.amount
-        );
-
-        setActiveProvider('SDEX');
+        setActiveProvider(best.provider);
 
         return;
       }
@@ -758,8 +706,8 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     throw new Error('Stellar wallet is not connected');
   }
 
-  const assetIn = getSoroswapContract(fromToken);
-  const assetOut = getSoroswapContract(toToken);
+  const assetIn = getSoroswapContract(fromToken, SOROSWAP_PASSPHRASE);
+  const assetOut = getSoroswapContract(toToken, SOROSWAP_PASSPHRASE);
 
   if (!assetIn || !assetOut) {
     throw new Error('Soroswap token contract is missing');
@@ -959,7 +907,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
    try {
     if(tokenTypeSelection===0)
     {
-      if(IS_TESTNET ? !isSameStellarAsset(toToken, item) : toToken.code!==item.code)
+      if(IS_TESTNET ? !isSameStellarAsset(toToken, item) : !isSameToken(toToken, item))
       {
         setFromToken(item);
         setTokenModalVisible(false);
@@ -973,7 +921,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
       setTokenModalVisible(false);
     }
     if (tokenTypeSelection === 1) {
-      if (IS_TESTNET ? !isSameStellarAsset(fromToken, item) : fromToken.code !== item.code) {
+      if (IS_TESTNET ? !isSameStellarAsset(fromToken, item) : !isSameToken(fromToken, item)) {
         setToToken(item);
         setTokenModalVisible(false);
         setToAmount('');
@@ -1063,8 +1011,8 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   optionalSlippage
 ) => {
   try {
-    const assetIn = getSoroswapContract(fromToken);
-    const assetOut = getSoroswapContract(toToken);
+    const assetIn = getSoroswapContract(fromToken, SOROSWAP_PASSPHRASE);
+    const assetOut = getSoroswapContract(toToken, SOROSWAP_PASSPHRASE);
 
     if (!assetIn || !assetOut) {
       return null;
@@ -1087,85 +1035,7 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     // Supports both direct and { res: ... } responses.
     const quote = response?.res ?? response;
 
-    if (
-      !quote ||
-      !['INDICATIVE', 'SDK'].includes(quote.quoteType) ||
-      String(quote.network).toUpperCase() !== SOROSWAP_NETWORK ||
-      !quote.estimatedAmountOutFormatted
-    ) {
-      return null;
-    }
-
-    const sourceAmount = String(
-      quote.amountInFormatted ?? amount
-    );
-
-    const destinationAmount = String(
-      quote.estimatedAmountOutFormatted
-    );
-
-    const minimumReceived = String(
-      quote.minimumAmountOutFormatted
-    );
-
-    const source = Number(sourceAmount);
-    const destination = Number(destinationAmount);
-
-    if (
-      !Number.isFinite(source) ||
-      !Number.isFinite(destination) ||
-      source <= 0 ||
-      destination <= 0
-    ) {
-      return null;
-    }
-
-    const rate = destination / source;
-
-    return {
-      status: true,
-      provider: 'Soroswap',
-      network: `Soroswap`,
-
-      // Keep the full backend quote.
-      rawQuote: quote,
-
-      source: {
-        code: fromToken.code,
-        issuer: fromToken.issuer,
-        contract: fromToken.contract,
-        amount: sourceAmount,
-      },
-
-      destination: {
-        code: toToken.code,
-        issuer: toToken.issuer,
-        contract: toToken.contract,
-        amount: destinationAmount,
-      },
-
-      exchangeRate: {
-        rate:
-          `1 ${fromToken.code} = ` +
-          `${rate.toFixed(7)} ${toToken.code}`,
-
-        inverse:
-          `1 ${toToken.code} = ` +
-          `${(1 / rate).toFixed(7)} ${fromToken.code}`,
-      },
-
-      swapDetails: {
-        // Slippage the backend applied (user's choice, or its 1% default).
-        slippageTolerance:
-          `${quote.slippageBps / 100}%`,
-
-        minReceived: minimumReceived,
-
-        assumedFeeBps: quote.assumedFeeBps,
-
-        priceImpactPct: quote.priceImpactPct ?? null,
-      },
-    };
+    return normalizeSoroswapQuote(quote, fromToken, toToken, amount, SOROSWAP_NETWORK);
   } catch (error) {
     console.error(
       'Soroswap quote failed; trying other providers:',

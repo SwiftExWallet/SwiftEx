@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: ['**']
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # never cancel main runs: their history is what reviewers read
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unit-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:ci -- --json --outputFile=jest-results.json
+      - if: always()
+        run: node .github/scripts/jest-summary.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: jest-results
+          path: jest-results.json
+          if-no-files-found: ignore
+
+  pnl-api:
+    # Live API check: main pushes, same-repo PRs and manual runs only (fork PRs get no secrets).
+    if: >-
+      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    env:
+      PNL_API_URL: ${{ secrets.PNL_API_URL }}
+      PNL_TEST_ADDRESS: ${{ secrets.PNL_TEST_ADDRESS }}
+      PNL_API_TOKEN: ${{ secrets.PNL_API_TOKEN }}
+    steps:
+      - name: Require PNL secrets
+        run: |
+          if [ -z "$PNL_API_URL" ] || [ -z "$PNL_TEST_ADDRESS" ]; then
+            echo "::error::PNL secrets not configured"
+            exit 1
+          fi
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm run test:live -- --json --outputFile=jest-results.json
+      - if: always()
+        run: node .github/scripts/jest-summary.js
+      - if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: pnl-results
+          path: jest-results.json
+          if-no-files-found: ignore

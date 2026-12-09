@@ -68,7 +68,7 @@ const plan = (chainId, assetName, amountWei, extra = {}) => {
     valueWei: a.isNative ? amt : ethers.BigNumber.from(0),
     needsApprove: !a.isNative,
     approves: a.isNative ? [] : [{ to: a.contract, data: erc20.encodeFunctionData("approve", [chain.vault, amt]) }],
-    deposit: { to: chain.vault, data: vault.encodeFunctionData("depositFor", [currency, USER, amt, 0]) },
+    deposit: { to: chain.vault, data: vault.encodeFunctionData("depositFor", [currency, USER, amt, 1]) }, // broker 1 = PERP_BROKER in asterFunds.js
     ...extra,
   };
 };
