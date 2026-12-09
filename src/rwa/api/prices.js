@@ -2,13 +2,14 @@
 import { LLAMA_API } from "../config";
 
 const TTL_MS = 60000;
+const TIMEOUT_MS = 12000;
 const BATCH = 40;
 const cache = new Map(); // key -> { price, change24h, at }
 const inflight = new Map(); // key -> promise
 
 const getJson = async (url) => {
   const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
-  const timer = controller ? setTimeout(() => controller.abort(), 15000) : null;
+  const timer = controller ? setTimeout(() => controller.abort(), TIMEOUT_MS) : null;
   try {
     const r = await fetch(url, controller ? { signal: controller.signal } : undefined);
     if (!r.ok) throw new Error(`HTTP ${r.status}`);
@@ -31,6 +32,9 @@ const fetchBatch = async (keys) => {
   ]);
   const at = Date.now();
   keys.forEach((k) => {
+    // Price request failed (network/timeout): keep the last good value and don't cache the
+    // failure, so the next load (or Retry) asks again instead of showing "—" for 60 s.
+    if (!cur) return;
     const p = cur && cur.coins && cur.coins[k];
     const ch = pct && pct.coins ? pct.coins[k] : undefined;
     cache.set(k, {

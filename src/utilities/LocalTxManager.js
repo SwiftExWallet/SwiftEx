@@ -1,9 +1,10 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
+import { scopedKey } from "./networkScope";
 
 const LocalTxManager = {
   async saveTx(activeWalletPublicKey, data) {
     try {
-      const key = `walletCrossChainTx${activeWalletPublicKey}`;
+      const key = scopedKey(`walletCrossChainTx${activeWalletPublicKey}`);
       const existingResponse = await this.getWalletTx(activeWalletPublicKey);
       const existingData = existingResponse.status ? existingResponse.data : [];
       const dataWithTimestamp = {
@@ -42,7 +43,7 @@ const LocalTxManager = {
   },
   async getWalletTx(activeWalletPublicKey) {
     try {
-      const key = `walletCrossChainTx${activeWalletPublicKey}`;
+      const key = scopedKey(`walletCrossChainTx${activeWalletPublicKey}`);
       const data = await AsyncStorage.getItem(key);
       if (data) {
         const parsedData = JSON.parse(data);
@@ -95,7 +96,7 @@ const LocalTxManager = {
         return tx;
       });
 
-      const key = `walletCrossChainTx${activeWalletPublicKey}`;
+      const key = scopedKey(`walletCrossChainTx${activeWalletPublicKey}`);
       await AsyncStorage.setItem(key, JSON.stringify(updatedData));
 
       console.log('Status updated successfully:', updateData);

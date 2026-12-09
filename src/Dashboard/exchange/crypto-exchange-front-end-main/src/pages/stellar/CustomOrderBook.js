@@ -13,7 +13,9 @@ import {
 } from "react-native-responsive-screen";
 import { useSelector } from 'react-redux';
 import { colors } from '../../../../../../Screens/ThemeColorsConfig';
-const ASSET_PAIRS = [
+import { HORIZON_URL, TESTNET_ORDER_BOOK_PAIRS } from "../../../../../../utilities/stellarAssets";
+import { IS_TESTNET } from "../../../../../../utilities/networkScope";
+const MAINNET_ASSET_PAIRS = [
   {
     base: { code: 'XLM', issuer: null },
     counter: { code: 'USDC', issuer: 'GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN' },
@@ -55,6 +57,7 @@ const ASSET_PAIRS = [
     displayName: 'BTC/USDC'
   }
 ];
+const ASSET_PAIRS = IS_TESTNET ? TESTNET_ORDER_BOOK_PAIRS : MAINNET_ASSET_PAIRS;
 
 // Define available tabs
 const ALL_TABS = [
@@ -140,7 +143,7 @@ const maxY = Math.max(...chartData?.map(d => d?.y)?.filter(y => !isNaN(y)));
     const baseAsset = getAsset(selectedPair.base);
     const counterAsset = getAsset(selectedPair.counter);
     
-    let url = 'https://horizon.stellar.org/order_book?';
+    let url = `${HORIZON_URL}/order_book?`;
     
     // Add selling asset parameters
     if (baseAsset.isNative()) {
@@ -172,7 +175,7 @@ const fetchRecentTrades = useCallback(async () => {
   }
   
   try {
-    const server = new StellarSdk.Horizon.Server('https://horizon.stellar.org');
+    const server = new StellarSdk.Horizon.Server(HORIZON_URL);
     const baseAsset = getAsset(selectedPair.base);
     const counterAsset = getAsset(selectedPair.counter);
 
@@ -236,7 +239,7 @@ const fetchRecentTrades = useCallback(async () => {
   // Add this function to fetch trade aggregation data
   const fetchTradeAggregation = useCallback(async () => {
     try {
-      const server = new StellarSdk.Horizon.Server('https://horizon.stellar.org');
+      const server = new StellarSdk.Horizon.Server(HORIZON_URL);
       const baseAsset = getAsset(selectedPair.base);
       const counterAsset = getAsset(selectedPair.counter);
       

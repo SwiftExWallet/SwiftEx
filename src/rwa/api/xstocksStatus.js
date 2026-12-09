@@ -12,13 +12,20 @@ export const getCachedXStatus = (symbol) => {
   return c && Date.now() - c.at < TTL_MS ? c.status : null;
 };
 
+const FETCH_TIMEOUT_MS = 10000;
+
 const fetchOne = async (symbol) => {
+  // Without a timeout a hung request stayed "in flight" forever and the symbol never reloaded.
+  const controller = typeof AbortController !== "undefined" ? new AbortController() : null;
+  const timer = controller ? setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS) : null;
   try {
-    const r = await fetch(`${XSTOCKS_API}/assets/${encodeURIComponent(symbol)}`);
+    const r = await fetch(`${XSTOCKS_API}/assets/${encodeURIComponent(symbol)}`, controller ? { signal: controller.signal } : undefined);
     const j = r.ok ? await r.json() : null;
     cache.set(symbol, { status: j ? xstocksStatus(j.trading) : null, at: Date.now() });
   } catch (e) {
     cache.set(symbol, { status: null, at: Date.now() - TTL_MS + 60000 }); // retry in ~1 min
+  } finally {
+    if (timer) clearTimeout(timer);
   }
 };
 

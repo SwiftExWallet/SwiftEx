@@ -25,6 +25,7 @@ import { configure, getQuote, NEARINTENT_ENUM, NearIntentSwapExecuteFromStellar 
 import { QuoteRequest } from '@defuse-protocol/one-click-sdk-typescript';
 import LocalTxManager from '../../../../../utilities/LocalTxManager';
 import ShortTermStorage from '../../../../../utilities/ShortTermStorage';
+import { STELLAR_USDC_ISSUER } from "../../../../../utilities/stellarAssets";
 
 const ExportUSDC = ({ hideHeader } = {}) => {
   const insets = useSafeAreaInsets();
@@ -53,7 +54,7 @@ const ExportUSDC = ({ hideHeader } = {}) => {
     image: "https://raw.githubusercontent.com/trustwallet/assets/master/blockchains/ethereum/assets/0xA0b86991c6218b36c1d19D4a2e9Eb0cE3606eB48/logo.png",
     type:"sendAsset",
     symbol:"USDC",
-    address: "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN",
+    address: STELLAR_USDC_ISSUER,
     asset: "USDC (Centre)",
     chain: "STR",
     decimal:7
@@ -92,7 +93,7 @@ const ExportUSDC = ({ hideHeader } = {}) => {
         setstellarWalletActivated(true);
         setbasicProccesing(false);
       }
-      const fetchedUSDCBala = await GetStellarUSDCAvilabelBalance(state && state.STELLAR_PUBLICK_KEY, "USDC", "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN");
+      const fetchedUSDCBala = await GetStellarUSDCAvilabelBalance(state && state.STELLAR_PUBLICK_KEY, "USDC", STELLAR_USDC_ISSUER);
       if (!fetchedUSDCBala.status) {
         setwalletBalance(fetchedUSDCBala?.availableBalance);
         setbasicProccesing(false);

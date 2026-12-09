@@ -17,6 +17,7 @@ import stellarTokens from "./Tokens.json";
 import { colors } from "../../../../../../Screens/ThemeColorsConfig";
 import { GetStellarTokenList } from "../../../../../../utilities/TokenUtils";
 import AsyncStorage from "@react-native-async-storage/async-storage";
+import { scopedKey } from "../../../../../../utilities/networkScope";
 
 const isContractId = (s) => typeof s === 'string' && s.length === 56 && s.startsWith('C');
 const toDisplay = (raw, decimals = 7) => {
@@ -121,7 +122,7 @@ const Assets_manage = ({ route }) => {
                 .setTimeout(30)
                 .build();
             const txXDR = transaction.toXdr();
-            const signedTx = await NativeModules.StellarSigner.signTransaction(txXDR);
+            const signedTx = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
             const signedXDR = signedTx?.signedXDR;
             if (!signedXDR || typeof signedXDR !== "string") {
                 throw new Error("Invalid signed XDR");
@@ -167,7 +168,7 @@ const Assets_manage = ({ route }) => {
                 .setTimeout(30)
                 .build();
             const txXDR = transaction.toXdr();
-            const signedTx = await NativeModules.StellarSigner.signTransaction(txXDR);
+            const signedTx = await (ENVIRONMENT === "TESTNET" ? NativeModules.StellarSigner.signTransactionForNetwork(txXDR, "testnet") : NativeModules.StellarSigner.signTransaction(txXDR));
             const signedXDR = signedTx?.signedXDR;
             if (!signedXDR || typeof signedXDR !== "string") {
                 throw new Error("Invalid signed XDR");
@@ -247,12 +248,12 @@ const Assets_manage = ({ route }) => {
 
     const handleSaveSelectedAsset = async (selectedAsset) => {
         try {
-            const localCustomData = await AsyncStorage.getItem("importedStellarWalletToken");
+            const localCustomData = await AsyncStorage.getItem(scopedKey("importedStellarWalletToken"));
             let updatedCustomList = localCustomData ? JSON.parse(localCustomData) : [];
             
             if (!updatedCustomList.some(item => item.code === selectedAsset.code && item.issuer === selectedAsset.issuer)) {
                 updatedCustomList.push(selectedAsset);
-                await AsyncStorage.setItem("importedStellarWalletToken", JSON.stringify(updatedCustomList));
+                await AsyncStorage.setItem(scopedKey("importedStellarWalletToken"), JSON.stringify(updatedCustomList));
             }
 
             setSupportedAssetsList(prev => {

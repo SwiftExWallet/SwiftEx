@@ -1,6 +1,7 @@
 import * as StellarSdk from '@stellar/stellar-sdk/axios';
 import axios from 'axios';
 import { ENVIRONMENT, STELLAR_URL } from '../Dashboard/constants';
+import { STELLAR_USDC_ISSUER } from "./stellarAssets";
 const server = new StellarSdk.Horizon.Server(STELLAR_URL.URL);
 
 // Function to calculate total reserved and available balance
@@ -153,8 +154,7 @@ export const stellarWalletStatusWithUSDC = async (publicKey) => {
     const hasUsdcTrustline = account.balances.some(
       (b) =>
         b.asset_code === "USDC" &&
-        b.asset_issuer ===
-          "GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN"
+        b.asset_issuer === STELLAR_USDC_ISSUER
     );
 
     return !hasUsdcTrustline;

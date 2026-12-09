@@ -2,9 +2,12 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useDispatch } from 'react-redux';
 import { MULTICHAIN_PORTFOLIO } from '../components/Redux/actions/type';
 
+import { scopedKey } from "./networkScope";
+
 export const  getAssetId = (asset) => `${asset.symbol}_${asset.contractAddress.toLowerCase()}`;
 
-export const useAssetManager = (walletAddress) => {
+export const useAssetManager = (rawWalletKey) => {
+    const walletAddress = scopedKey(rawWalletKey);
     const dispatch = useDispatch();
     const mergeWithApiTokens = async (apiTokens) => {
         try {

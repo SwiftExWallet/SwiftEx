@@ -18,7 +18,8 @@ import { payTokenState, tokenBalance } from "../api/balances";
 import { loadPrices, getCachedPrice } from "../api/prices";
 import { assetMarketStatus } from "../utils/marketHours";
 import { loadXStatuses, getCachedXStatus } from "../api/xstocksStatus";
-import { cleanAmountInput, toUnits, fromUnits, gteUnits, fmtAmount, fmtUsd, nativeCostText } from "../utils/amounts";
+import { cleanAmountInput, toUnits, fromUnits, gteUnits, fmtAmount, fmtUsd, nativeCostText, fmtBalance } from "../utils/amounts";
+import { LOAD_TIMEOUT_MS } from "../utils/loader";
 import { payOptionsFor, tradeChecks } from "../utils/tradeRules";
 import { quoteFigures, smallEthOrder } from "../utils/quoteMath";
 import { QUOTE_DEBOUNCE_MS, QUOTE_REFRESH_MS, closedText, usdToSpend, spendToUsd, pickRoute, rateText, amountError } from "../utils/swapForm";
@@ -95,7 +96,7 @@ const RwaTrade = () => {
   const openProgressAfterReview = useRef(false);
   const reqId = useRef(0);
   const lastKey = useRef("");
-  const { orders } = useOrderTracker(wallet, focused);
+  const { orders } = useOrderTracker(wallet, focused, progress && currentId ? { orderId: currentId } : null);
 
   const chain = route ? route.chain : null;
   const asset = group && chain ? group.byChain[chain] : null;
@@ -144,7 +145,13 @@ const RwaTrade = () => {
   useEffect(() => {
     if (!group || !evmChains.length || !focused) return undefined;
     let alive = true;
+    // The screen waits for a route. Balances can take up to ~48 s when RPCs are dead (4 tries x
+    // 12 s), so after LOAD_TIMEOUT_MS show it with the default route; balances fill in later.
+    const fallback = setTimeout(() => {
+      if (alive) setRoute((r) => r || pickRoute({ side, chains: evmChains, payOptionsByChain: payByChain }));
+    }, LOAD_TIMEOUT_MS);
     loadRouteBalances().then((raw) => {
+      clearTimeout(fallback);
       if (!alive) return;
       setRouteBal(raw);
       setRoute((r) => r || pickRoute({ side, chains: evmChains, payOptionsByChain: payByChain, balances: humanBalances(raw) }));
@@ -153,6 +160,7 @@ const RwaTrade = () => {
     if (group.issuer === "xstocks") loadXStatuses([group.symbol]).then(() => alive && setTick((t) => t + 1));
     return () => {
       alive = false;
+      clearTimeout(fallback);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [group, wallet, focused]);
@@ -265,7 +273,15 @@ const RwaTrade = () => {
   const rate = s ? rateText({ side, symbol: asset.symbol, amountIn: spend, amountOut: outAmt }) : null;
   const networkFee = needsApproval === null ? "—" : needsApproval ? `${approveCost ? nativeCostText(approveCost.toString(), info.native, nativePx && nativePx.price) : "—"} · for approval` : "None";
   const balRaw = routeBal && routeBal[chain] ? routeBal[chain][side === "buy" ? pay.symbol : "asset"] : null;
-  const balTxt = chainState ? fmtAmount(fromUnits(chainState.balance, inToken.decimals), side === "buy" ? 2 : 6) : balRaw ? fmtAmount(fromUnits(balRaw, inToken.decimals), side === "buy" ? 2 : 6) : "…";
+  // Available balance like the app's Swap/Send screens: wallet-home number format, small spinner
+  // while loading, "—" if it couldn't be read (not masked by the hide-balance eye, same as Swap).
+  const balTxt = chainState
+    ? fmtBalance(fromUnits(chainState.balance, inToken.decimals))
+    : balRaw
+    ? fmtBalance(fromUnits(balRaw, inToken.decimals))
+    : routeBal
+    ? "—"
+    : null;
 
   // One button: its label explains why it's disabled.
   let btn = { label: "Continue", enabled: false };
@@ -344,7 +360,7 @@ const RwaTrade = () => {
     (payByChain[c] || []).forEach((p) => {
       const raw = routeBal && routeBal[c] ? routeBal[c][side === "buy" ? p.symbol : "asset"] : null;
       const dec = side === "buy" ? p.decimals : group.byChain[c].decimals;
-      routeOptions.push({ chain: c, paySym: p.symbol, bal: raw ? fmtAmount(fromUnits(raw, dec), side === "buy" ? 2 : 6) : "0" });
+      routeOptions.push({ chain: c, paySym: p.symbol, bal: fmtBalance(raw ? fromUnits(raw, dec) : "0") });
     })
   );
 
@@ -395,9 +411,16 @@ const RwaTrade = () => {
           </View>
           <View style={styles.boxFoot}>
             <Text style={[styles.sub, { color: theme.inactiveTx }]}>{spend ? `${fmtAmount(spend, 6)} ${inToken.symbol}` : " "}</Text>
-            <Text style={[styles.sub, { color: theme.inactiveTx }]}>
-              Balance {balTxt} {inToken.symbol}
-            </Text>
+            {balTxt === null ? (
+              <View style={styles.balLoading}>
+                <Text style={[styles.sub, { color: theme.inactiveTx }]}>Balance </Text>
+                <ActivityIndicator size="small" color={theme.inactiveTx} />
+              </View>
+            ) : (
+              <Text style={[styles.sub, { color: theme.inactiveTx }]}>
+                Balance {balTxt} {inToken.symbol}
+              </Text>
+            )}
           </View>
         </View>
         {err ? (
@@ -563,6 +586,7 @@ const styles = StyleSheet.create({
   maxTxt: { fontSize: 13, fontWeight: "700" },
   boxFoot: { flexDirection: "row", justifyContent: "space-between", marginTop: 6 },
   sub: { fontSize: 12 },
+  balLoading: { flexDirection: "row", alignItems: "center" },
   errRow: { flexDirection: "row", alignItems: "center", justifyContent: "space-between", marginHorizontal: 20, marginTop: 6 },
   err: { fontSize: 13, fontWeight: "600" },
   errPad: { marginHorizontal: 20, marginTop: 6 },

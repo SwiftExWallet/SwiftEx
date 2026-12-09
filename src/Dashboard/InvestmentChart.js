@@ -269,6 +269,21 @@ function InvestmentChart() {
   }, [wallet.address, loadStellarAccount]);
 
   const theme = state.THEME.THEME ? colors.dark : colors.light;
+  // Listed RWA tokens (stocks, gold…) open the RWA asset page through the RWA entry checks;
+  // every other token opens Asset_info as before. Loaded on tap only (keeps startup unchanged).
+  const openToken = useCallback(
+    async (item) => {
+      let route = null;
+      try {
+        route = await require('../rwa/data/tokenLink').rwaRouteForToken(item, wallet?.address);
+      } catch (e) {
+        route = null;
+      }
+      if (route) navigation.navigate(route.name, route.params);
+      else navigation.navigate('Asset_info', { asset_type: item });
+    },
+    [navigation, wallet?.address]
+  );
   const renderTokens = useCallback(
     ({ item, index }) => {
       const balanceValue = parseFloat(item.balance) || 0;
@@ -282,7 +297,7 @@ function InvestmentChart() {
           onPress={() => {
             item.chain === "BTC"
               ? setshowCustomInfo(true)
-              : navigation.navigate('Asset_info', { asset_type: item })
+              : openToken(item)
           }}
           key={index.toString()}
         >
@@ -349,7 +364,7 @@ function InvestmentChart() {
         </TouchableOpacity>
       );
     },
-    [navigation, state.THEME.THEME, state.isTotalInUSDVisible, state.activeWalletPortFolio, theme],
+    [navigation, state.THEME.THEME, state.isTotalInUSDVisible, state.activeWalletPortFolio, theme, openToken],
   );
 
   const allAssets = (ENVIRONMENT === "TESTNET"?(state && state.activeWalletPortFolio && state.activeWalletPortFolio.tokens || state && state.activeWalletPortFolio)?.filter(data => (data.active && data.contractAddress === "Native") || (data.contractAddress !== "Native" && data.active)):(state && state.activeWalletPortFolio && state.activeWalletPortFolio.tokens || state && state.activeWalletPortFolio)?.filter(data => (data.active && data.contractAddress === "Native") || (data.contractAddress !== "Native" && data.active && parseFloat(data.balance) > 0)) ?? tokenInfoList);

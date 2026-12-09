@@ -19,6 +19,8 @@ import { executeChainDeposit, getPendingNonce, getLatestNonce, prepareChainDepos
 import { fetchTransferHistory } from "../api/asterHistory";
 import { chainById, DEFAULT_CHAIN_ID } from "../api/asterAssets";
 import { gt, isValid, mul, sub } from "../utils/decimal";
+import { isStellarRecord, newStellarRecord, stellarDepositTick, stellarNeeds } from "../stellar/stellarDepositState";
+import { stellarTxHash, submitStellarDeposit, getStellarTxStatus, fetchIrisMessage } from "../stellar/stellarDeposit";
 
 const STORAGE_KEY = perpsStoreKey("perps_deposit_pending");
 const NONCE_WATCH_MS = 2000;
@@ -140,6 +142,7 @@ const wentOutEvidence = (r) => !!r && (!!r.sentAt || !!r.depositHash || !!r.broa
 // the same nonce, so it can't double). One tracker per record; safe to call again.
 const trackDeposit = async () => {
   const r0 = record;
+  if (isStellarRecord(r0)) return; // Stellar deposits are followed by watchCredit (tx status, Circle, Aster)
   if (!isDepositActive(r0) || r0.confirmedAt || r0.interrupted || trackingFor === r0.startedAt) return;
   trackingFor = r0.startedAt;
   const same = () => !!record && record.startedAt === r0.startedAt && isDepositActive(record) && !record.confirmedAt && !record.interrupted;
@@ -205,11 +208,10 @@ const trackDeposit = async () => {
 };
 
 const CHECK_FAILED_TEXT = "Couldn't check your wallet. Check your connection and try again.";
+export const UNKNOWN_STATUS_TEXT = "Your last deposit's status is still unknown. Don't deposit again yet — check your wallet or the explorer.";
 const blockReason = async (user, chain) => {
   if (isDepositActive(record)) {
-    return record.unknownStatus
-      ? "Your last deposit's status is still unknown. Don't deposit again yet — check your wallet or the explorer."
-      : "A deposit is already in progress. Wait until it's done.";
+    return record.unknownStatus ? UNKNOWN_STATUS_TEXT : "A deposit is already in progress. Wait until it's done.";
   }
   const [latest, pending] = await Promise.all([
     getLatestNonce(user, chain).catch(() => null),
@@ -393,7 +395,8 @@ const matchesRecord = (row, r) => {
 };
 
 // Worth asking Aster about: confirmed, or sent / maybe sent (Aster's credit also resolves those).
-export const mayBeCredited = (r) => !!r && (!!r.confirmedAt || !!r.sentAt || !!r.unknownHash || !!r.unknownStatus || !!r.broadcast);
+export const mayBeCredited = (r) =>
+  !!r && (!!r.confirmedAt || !!r.sentAt || !!r.unknownHash || !!r.unknownStatus || !!r.broadcast || (isStellarRecord(r) && !!r.stellarHash));
 
 // Poll Aster's deposit history for the credit while `active` (screen open + app in front).
 // Returns a stop function. Backs off on errors; never marks failure.
@@ -406,6 +409,13 @@ export const watchCredit = (agent, user) => {
     const r = record;
     if (stopped || !isDepositActive(r) || r.interrupted || !mayBeCredited(r)) return;
     if (!user || r.user.toLowerCase() !== user.toLowerCase()) return;
+    if (isStellarRecord(r)) {
+      const ok = await stellarCreditStep(agent, user);
+      if (stopped) return;
+      delay = ok ? CREDIT_POLL_MS : Math.min(delay * 2, CREDIT_POLL_MAX_MS);
+      if (isDepositActive(record) && !stopped) timer = setTimeout(tick, delay);
+      return;
+    }
     const res = await fetchTransferHistory(agent, user).catch(() => ({ error: "network" }));
     if (stopped) return;
     if (res.error) {
@@ -442,6 +452,66 @@ export const watchCredit = (agent, user) => {
   };
 };
 
+// ------------------------------------------------------------------ Stellar (source: "stellar")
+// One watchCredit step for a Stellar deposit: Stellar tx status (until confirmed), Circle's
+// attestation (until attested) and Aster's deposit history (credit). Returns false on fetch errors.
+const stellarCreditStep = async (agent, user) => {
+  const r = record;
+  const need = stellarNeeds(r);
+  const [txStatus, iris, hist] = await Promise.all([
+    need.tx ? getStellarTxStatus(r.stellarHash) : undefined,
+    need.iris ? fetchIrisMessage(r.stellarHash) : undefined,
+    need.history ? fetchTransferHistory(agent, user).catch(() => ({ error: "network" })) : undefined,
+  ]);
+  if (!record || record.startedAt !== r.startedAt) return true;
+  const p = stellarDepositTick(record, { txStatus, iris, history: hist && !hist.error ? hist.data || [] : undefined, now: Date.now() });
+  if (p) patch(p);
+  return !(txStatus === "ERROR" || (iris && iris.state === "error") || (hist && hist.error));
+};
+
+const NOT_ACCEPTED = /^tx[A-Z]|rejected|Network busy/i; // Soroban RPC refused it: nothing was sent
+const STELLAR_CONFIRM_TRIES = 15;
+const STELLAR_CONFIRM_MS = 2000;
+
+// Submit a signed Stellar deposit (bridge_to_aster) and track it. The record (with the tx hash,
+// computed before sending) is saved first, so a relaunch can always find the tx or prove it never
+// ran. One deposit at a time, shared with the EVM deposits. Resolves { ok, error }.
+export const startStellarDeposit = async ({ user, stellarUser, quote, signedXdr, validUntil, deps = {} }) => {
+  if (running || isDepositActive(record)) return { ok: false, error: "A deposit is already in progress. Wait until it's done." };
+  const submit = deps.submit || submitStellarDeposit;
+  const status = deps.status || getStellarTxStatus;
+  const wait = deps.sleep || sleep;
+  running = true;
+  try {
+    const hash = (deps.hash || stellarTxHash)(signedXdr);
+    set(newStellarRecord({ user, stellarUser, quote, hash, validUntil, now: Date.now() }));
+    try {
+      await submit(signedXdr);
+    } catch (e) {
+      const m = String((e && e.message) || "");
+      if (NOT_ACCEPTED.test(m)) {
+        patch({ failed: { step: "deposit", text: "The Stellar network didn't accept the deposit. Nothing left your wallet.", nothingSent: true } });
+        return { ok: false, error: "The Stellar network didn't accept the deposit. Nothing was sent." };
+      }
+      // Unsure (timeout / connection): keep the record; the status check by hash decides.
+      return { ok: true };
+    }
+    if (record && record.stellarHash === hash) patch({ sentAt: Date.now() });
+    for (let i = 0; i < STELLAR_CONFIRM_TRIES && record && record.stellarHash === hash && !record.confirmedAt && !record.failed; i += 1) {
+      // eslint-disable-next-line no-await-in-loop
+      await wait(STELLAR_CONFIRM_MS);
+      // eslint-disable-next-line no-await-in-loop
+      const st = await status(hash);
+      if (!record || record.stellarHash !== hash) break;
+      const p = stellarDepositTick(record, { txStatus: st, now: Date.now() });
+      if (p) patch(p);
+    }
+    return { ok: true };
+  } finally {
+    running = false;
+  }
+};
+
 export const clearDeposit = () => {
   if (!running) set(null);
 };
@@ -450,6 +520,7 @@ export const clearDeposit = () => {
 const resume = async () => {
   const r = record;
   if (!isDepositActive(r) || r.confirmedAt || r.interrupted || running) return;
+  if (isStellarRecord(r)) return; // followed by watchCredit (Stellar tx status by hash, then Circle + Aster)
   if (hasNonce(r) || wentOutEvidence(r) || r.unknownStatus) {
     // The deposit step had started: follow the nonce (never "failed" on a guess; still blocks new
     // deposits meanwhile). Ends as mined / not sent ("Continue deposit") / unknown.
@@ -494,6 +565,17 @@ const load = () => {
 
 // Tests only: simulate an app relaunch (load the stored record) without React.
 export const __test = { load: () => load() };
+
+// For the app-wide funds watcher (perps/funds): follow the record without React, load a saved
+// record after a relaunch, and note that a notice was shown (no effect on the deposit itself).
+export const subscribeDeposit = (fn) => {
+  listeners.add(fn);
+  return () => listeners.delete(fn);
+};
+export const loadDeposit = () => load();
+export const markDepositNotified = (startedAt, fields) => {
+  if (record && record.startedAt === startedAt) patch(fields);
+};
 
 // { record, active, finished }
 export const useDepositTracker = () => {
