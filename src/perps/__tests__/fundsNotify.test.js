@@ -287,6 +287,18 @@ describe("funds watcher + real deposit tracker", () => {
     return { w, notify, app };
   };
 
+  // boot() calls jest.resetModules() and requires the real modules again. The first
+  // load has to transform them, which on a cold CI runner (no Jest cache) can take
+  // more than the 5 s test timeout. Load them once here, with a longer timeout, so
+  // the tests below only pay for re-running already transformed modules.
+  beforeAll(() => {
+    require("../storage/depositTracker");
+    require("../storage/withdrawTracker");
+    require("../api/asterHistory");
+    require("../funds/fundsWatcher");
+    require("../funds/fundsNotice");
+  }, 60000);
+
   beforeEach(() => {
     jest.useFakeTimers();
     Object.keys(mockStore).forEach((k) => delete mockStore[k]);
