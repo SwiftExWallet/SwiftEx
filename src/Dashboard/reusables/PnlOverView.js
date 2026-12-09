@@ -111,6 +111,20 @@ const TIMELINES = [
     { label: "3M", value: "3month" },
 ];
 
+// Period shown in the exported report: "Last 1 Week" while the export range
+// is still the selected preset, else the picked dates ("02 Dec 2026 to 09 Dec 2026").
+const PRESET_PERIODS = { "1week": "Last 1 Week", "1month": "Last 1 Month", "3month": "Last 3 Months" };
+const EXPORT_MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
+const longDate = (d) =>
+    `${String(d.getDate()).padStart(2, "0")} ${EXPORT_MONTHS[d.getMonth()]} ${d.getFullYear()}`;
+const exportPeriodLabel = (timeline, from, to) => {
+    const preset = getRawRange(timeline);
+    const sameDay = (a, b) => a?.toDateString() === b?.toDateString();
+    if (PRESET_PERIODS[timeline] && sameDay(preset.from, from) && sameDay(preset.to, to))
+        return PRESET_PERIODS[timeline];
+    return `${longDate(from)} to ${longDate(to)}`;
+};
+
 const PNL_EMPTY_DISPLAY = getPnlEmptyDisplay();
 
 const EmptyState = ({ styles, theme }) => (
@@ -1012,7 +1026,7 @@ const PnlOverView = ({
                 `${FOLIO_BASE_ROUTE}/pnl?address=${stellarKey}&from=${from}&to=${to}&nocache=true&summary=false&excel=true`,
             );
             if (res?.success && res?.data) {
-                await buildXlsxZip(res.data, `${from}->${to}`);
+                await buildXlsxZip(res.data, exportPeriodLabel(selectedTimeline, fromDate, toDate), stellarKey);
             } else {
                 Alert.alert("No Data", "No records for this range.");
             }
