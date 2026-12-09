@@ -105,9 +105,11 @@ export const getCachedMarketMeta = () => marketMetaCache;
 const CACHED_PRICE_MAX_AGE_MS = 60000;
 const tickerCache = {};
 const premiumCache = {};
-const fresh = (entry) =>
-  entry && Date.now() - entry.at <= CACHED_PRICE_MAX_AGE_MS ? entry.value : null;
-export const getCachedTicker = (symbol) => fresh(tickerCache[symbol]);
+const fresh = (entry, maxAgeMs = CACHED_PRICE_MAX_AGE_MS) =>
+  entry && Date.now() - entry.at <= maxAgeMs ? entry.value : null;
+// `maxAgeMs` (optional, display only): the home XLM card accepts an older price, since the live
+// stream only sends tickers that changed (a quiet market can go minutes without an update).
+export const getCachedTicker = (symbol, maxAgeMs) => fresh(tickerCache[symbol], maxAgeMs);
 export const getCachedPremium = (symbol) => fresh(premiumCache[symbol]);
 export const cacheTicker = (t, at = Date.now()) => {
   if (t && t.symbol && Number.isFinite(Number(t.lastPrice))) {

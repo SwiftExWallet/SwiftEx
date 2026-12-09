@@ -13,7 +13,8 @@ const CACHE_KEY = perpsStoreKey("perps_markets_cache");
 const CACHE_VERSION = 1;
 const CACHE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000; // don't show a list older than a week
 
-const readCache = async () => {
+// Also read by the home "Trade XLM Perps" card (no network request of its own).
+export const readCache = async () => {
   try {
     const raw = await AsyncStorage.getItem(CACHE_KEY);
     if (!raw) return null;
