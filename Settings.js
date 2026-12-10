@@ -60,10 +60,6 @@ const Settings = (props) => {
   const [transactionAuthLoading, setTransactionAuthLoading] = useState(false);
   const isTestnet = getAppEnvironment() === TESTNET;
   const [networkSwitching, setNetworkSwitching] = useState(false);
-  const SettingsBody = isTestnet ? ScrollView : React.Fragment;
-  const settingsBodyProps = isTestnet
-    ? { style: { flex: 1 }, contentContainerStyle: { paddingBottom: hp(4) }, showsVerticalScrollIndicator: false }
-    : {};
 
   const handleTestnetToggle = () => {
     const next = isTestnet ? MAINNET : TESTNET;
@@ -207,9 +203,9 @@ const Settings = (props) => {
   }
 
   return (
-    <View style={isTestnet ? { backgroundColor: theme.bg, flex: 1 } : { backgroundColor: theme.bg, height: hp(100) }}>
+    <View style={{ backgroundColor: theme.bg, flex: 1 }}>
       <Wallet_screen_header elementestID={"setting_back"} title="Settings" onLeftIconPress={() => navi.goBack()} />
-      <SettingsBody {...settingsBodyProps}>
+      <ScrollView style={{ flex: 1 }} contentContainerStyle={{ paddingBottom: hp(4) }} showsVerticalScrollIndicator={false}>
       <View style={[styles.multicardContainer, { backgroundColor: theme.cardBg }]}>
         <TouchableOpacity
           style={[styles.card, { borderBottomColor: theme.inactiveTx }]}
@@ -409,7 +405,7 @@ const Settings = (props) => {
         </TouchableOpacity>
 
       </View>
-      </SettingsBody>
+      </ScrollView>
 
       <Modal
         animationType="slide"
@@ -432,7 +428,7 @@ const Settings = (props) => {
             <Image style={{ width: wp(14), height: hp(10) }} source={darkBlue} />
             <View>
               <Text style={[styles.appConHeading, { color: theme.headingTx }]}>SwiftEx</Text>
-              <Text style={[styles.appVersion, { color: theme.inactiveTx }]}>Version 1.1.1</Text>
+              <Text style={[styles.appVersion, { color: theme.inactiveTx }]}>Version 1</Text>
             </View>
           </View>
           <TouchableOpacity style={[styles.privacySubCon, { backgroundColor: theme.cardBg }]} onPress={() => { Linking.openURL("https://swiftexwallet.com/terms-of-service") }}>

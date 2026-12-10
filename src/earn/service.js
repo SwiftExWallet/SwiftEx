@@ -318,12 +318,16 @@ export async function fetchInterestRateModel(vault, feeBps = 0) {
   const pool = await getBlendPool(vault);
   if (!pool) return null;
 
-  const reserve = await simulateRead(
-    pool,
-    'get_reserve',
-    [new StellarSdk.Address(vault.underlyingAsset.contractId).toScVal()],
-    src,
-  );
+  const [reserve, poolCfg] = await Promise.all([
+    simulateRead(
+      pool,
+      'get_reserve',
+      [new StellarSdk.Address(vault.underlyingAsset.contractId).toScVal()],
+      src,
+    ),
+    simulateRead(pool, 'get_config', [], src).catch(() => null),
+  ]);
+
   const cfg = reserve && reserve.config;
   const data = reserve && reserve.data;
   if (!cfg || !data) return null;
@@ -336,6 +340,14 @@ export async function fetchInterestRateModel(vault, feeBps = 0) {
   const rTwo = (Number(cfg.r_two || 0) / scalar) * 100;
   const rThree = (Number(cfg.r_three || 0) / scalar) * 100;
   const irMod = Number(data.ir_mod || scalar) / scalar;
+
+  let backstopTakeRatio = 0;
+  if (poolCfg) {
+    const rawBstopRate = Number(poolCfg.bstop_rate || 0);
+    if (Number.isFinite(rawBstopRate) && rawBstopRate > 0) {
+      backstopTakeRatio = Math.min(Math.max(rawBstopRate / scalar, 0), 1);
+    }
+  }
 
   const totalSupplied = Number(data.b_supply || 0) * Number(data.b_rate || 0);
   const totalBorrowed = Number(data.d_supply || 0) * Number(data.d_rate || 0);
@@ -351,6 +363,7 @@ export async function fetchInterestRateModel(vault, feeBps = 0) {
   }
   borrowApr *= irMod;
 
+  const lenderShare = Math.max(0, 1 - backstopTakeRatio);
   const netFactor = Math.max(0, 1 - feeBps / 10000);
   return {
     borrowAprPercent: borrowApr,
@@ -358,7 +371,8 @@ export async function fetchInterestRateModel(vault, feeBps = 0) {
     poolUtilizationPercent: util * 100,
     targetUtilizationPercent: targetUtil * 100,
     maxUtilizationPercent: maxUtil * 100,
-    supplyAprPercent: borrowApr * util * netFactor,
+    backstopTakeRatePercent: backstopTakeRatio * 100,
+    supplyAprPercent: borrowApr * util * lenderShare * netFactor,
   };
 }
 
