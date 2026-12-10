@@ -17,6 +17,7 @@ Multi-chain crypto wallet for Ethereum, BNB, Polygon, Stellar DEX, and more.
 - [Requirements](#requirements)
 - [Getting Started](#getting-started)
 - [Project Structure](#project-structure)
+- [Earn Vaults](#earn-vaults)
 - [Key Dependencies](#key-dependencies)
 - [Building for Production](#building-for-production)
 - [Troubleshooting](#troubleshooting)
@@ -34,6 +35,7 @@ Multi-chain crypto wallet for Ethereum, BNB, Polygon, Stellar DEX, and more.
 - 🔒 **Biometric security** — Hardware-bound key storage (StrongBox / Secure Enclave)
 - 📊 **Portfolio tracking** — Real-time balances, P&L analytics, trade history
 - 💳 **USDC on/off ramp** — Fiat access via RampProvider and Banxa
+- 💰 **Earn** — USDC and EURC yield vaults on Stellar (DeFindex + Blend Protocol)
 
 ---
 
@@ -187,6 +189,50 @@ SwiftEx/
 │   └── Screens/                # Splash, AppCheck, ThemeConfig
 └── .env                        # Environment variables (not committed)
 ```
+
+---
+
+## Earn Vaults
+
+The Earn feature (`src/earn/`) uses upgradable single-asset vaults. Each vault was deployed through the DeFindex factory and earns yield from a Blend Protocol strategy. The vault list lives in `src/earn/config.js`, and the network is chosen by `ENVIRONMENT`. At load time, `getEarnEnvironment()` drops any vault whose contract addresses fail the `StrKey` check.
+
+### Mainnet
+
+| Vault | Share token | Asset | Vault contract | Strategy contract |
+|---|---|---|---|---|
+| SwiftEx USDC Vault | `sxUSDC` | USDC | `CAU2JVUBWMQJIZGN3RJH5J7MYXDYMZXUHSBMGSUX776M363DASKEKTYF` | `CDB2WMKQQNVZMEBY7Q7GZ5C7E7IAFSNMZ7GGVD6WKTCEWK7XOIAVZSAP` |
+| SwiftEx EURC Vault | `sxEURC` | EURC | `CCP6XFPDALTD7KARBN3RQLT4776SSN4VKI4AOI52DCT4RNJKEA3NXQH7` | `CC5CE6MWISDXT3MLNQ7R3FVILFVFEIH3COWGH45GJKL6BD2ZHF7F7JVI` |
+
+| Asset | Token contract | Issuer |
+|---|---|---|
+| USDC | `CCW67TSZV3SSS2HXMBQ5JFGCKJNXKZM7UQUWUZPUTHXSTZLEO7SJMI75` | `GA5ZSEJYB37JRC5AVCIA5MOP4RHTM335X2KGX3IHOJAPP5RE34K4KZVN` |
+| EURC | `CDTKPWPLOURQA2SGTKTUQOWRCBZEORB4BWBOMJ3D3ZTQQSGE5F6JBQLV` | `GDHU6WRG4IEQXM5NZ4BMPKOXHW76MZM4Y2IEMFDVXBSDP6SJY4ITNPP2` |
+
+The two mainnet vaults share the same role accounts:
+
+| Role | Account |
+|---|---|
+| Vault manager | `GDN5C6BOV6IZWH6LIPHSHYGK2DNI7K77OPN5KHOTKCWRVL2EJOMSXVT4` |
+| Rebalance manager | `GCYUQDAMSCAROATHWWSGGLRD6AKFVGCNMETQ5WJDTFKQ57HGIPW6CDBJ` |
+| Emergency manager | `GCT23BQLGWA77CKEDKDGAMHP2X3YVRUF2IWTLKFJG4ULGJQOOM6KZITW` |
+| Fee receiver | `GCKTFMGOC5MFGSNSY3GKOOV3IGB7HRRWIQWFKVXMVSYY3ATEBSUH5VBS` |
+
+### Testnet
+
+| Vault | Share token | Asset | Vault contract | Strategy contract |
+|---|---|---|---|---|
+| SwiftEx USDC Vault | `swUSDC` | Blend Testnet USDC | `CBTKWXDJFXTJBWZRCOWODBR2Y7FPK5A6LX6TI5USVOJCIR6QXUABGDPS` | `CALLOM5I7XLQPPOPQMYAHUWW4N7O3JKT42KQ4ASEEVBXDJQNJOALFSUY` |
+
+Testnet USDC token contract: `CAQCFVLOBK5GIULPNZRGATJJMIZL5BSP7X5YJVMGCPTUEPFM4AVSRCJU`, issuer `GATALTGTWIOT6BUDBCZM3Q4OQ4BO2COLOAZ7IYSKPLC2PMSOPPGF5V56`.
+
+| Role | Account |
+|---|---|
+| Vault manager | `GBGTSXNXED7NYEDCHVQZ7FF3J2QHPYFI3DA5UOZIFIHBQ444RA6NOTPY` |
+| Rebalance manager | `GC5NTTVH3VTWLYIE2OX4WK7KKDGWQHZFWYJVOQTMBSNVFOKID7XXDQ75` |
+| Emergency manager | `GBWSVCCTWXP2Y6FT22HQL37GTJJLKZQGW2ZMNUTTF2QGHJ7XHTS34YXD` |
+| Fee receiver | `GA75EEBNJHRGABDM2FDVDMXAPXWULBHTHX7Q7LVWTFHVLAKWC4YOKOPY` |
+
+To add a vault, add an entry to the matching array in `src/earn/config.js`, then add it to the tables above.
 
 ---
 
