@@ -37,24 +37,13 @@ jobs:
           if-no-files-found: ignore
 
   pnl-api:
-    # Live API check: main pushes, same-repo PRs and manual runs only (fork PRs get no secrets).
-    if: >-
-      (github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-      github.event_name == 'workflow_dispatch' ||
-      (github.event_name == 'pull_request' && github.event.pull_request.head.repo.full_name == github.repository)
+    # Live check of the public /pnl-public endpoint (no secrets needed). Env overrides are optional.
     runs-on: ubuntu-latest
     timeout-minutes: 10
     env:
-      PNL_API_URL: ${{ secrets.PNL_API_URL }}
-      PNL_TEST_ADDRESS: ${{ secrets.PNL_TEST_ADDRESS }}
-      PNL_API_TOKEN: ${{ secrets.PNL_API_TOKEN }}
+      PNL_API_URL: ${{ vars.PNL_API_URL }}
+      PNL_TEST_ADDRESS: ${{ vars.PNL_TEST_ADDRESS }}
     steps:
-      - name: Require PNL secrets
-        run: |
-          if [ -z "$PNL_API_URL" ] || [ -z "$PNL_TEST_ADDRESS" ]; then
-            echo "::error::PNL secrets not configured"
-            exit 1
-          fi
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with:
