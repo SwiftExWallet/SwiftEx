@@ -83,8 +83,8 @@ android {
         applicationId "org.app.swiftEx.wallet"
         minSdkVersion = rootProject.ext.minSdkVersion
         targetSdkVersion = rootProject.ext.targetSdkVersion
-        versionCode 178
-        versionName "1.1.168"
+        versionCode 180
+        versionName "1.1.170"
     }
     externalNativeBuild {
         cmake {

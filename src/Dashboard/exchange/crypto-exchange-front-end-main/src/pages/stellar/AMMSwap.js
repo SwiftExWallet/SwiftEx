@@ -34,7 +34,7 @@ import {
   heightPercentageToDP as hp,
 } from "react-native-responsive-screen";
 import { colors } from '../../../../../../Screens/ThemeColorsConfig';
-import { GetAquariusSwapQuote, ExecuteAquariusSwap } from '../../../../../../Dashboard/exchange/crypto-exchange-front-end-main/src/pages/stellar/AquariusUtil';
+import { GetAquariusSwapQuote, ExecuteAquariusSwap, submitWithTimeoutRecovery } from '../../../../../../Dashboard/exchange/crypto-exchange-front-end-main/src/pages/stellar/AquariusUtil';
 import { getSafeErrorMessage } from '../../../../../../utilities/errorSanitizer';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import ShortTermStorage from '../../../../../../utilities/ShortTermStorage';
@@ -100,6 +100,8 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   const [exchangeRes, setexchangeRes] = useState(null);
   const [isLoading, setIsLoading] = useState(false);
   const [tokenBurn, settokenBurn] = useState(false);
+  const [needsTrust, setNeedsTrust] = useState(false);
+  const [swapPhase, setSwapPhase] = useState(null); // null | 'trusting' | 'swapping'
   const [tokenModalVisible, setTokenModalVisible] = useState(false);
   const [tokenTypeSelection, settokenTypeSelection] = useState(0);
   const [messageError,setmessageError]=useState(null);
@@ -170,6 +172,33 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
   useEffect(() => {
     setassetTrustRequired([]);
   }, [isFocused, fromToken, toToken])
+
+  const swapInFlight = useRef(false);
+  useEffect(() => {
+    if (!tokenBurn) {
+      setSwapPhase(null);
+      swapInFlight.current = false;
+    }
+  }, [tokenBurn]);
+
+  // Button label: "Trust & Swap" when the wallet has no trustline for the output token.
+  useEffect(() => {
+    const walletAddress = state?.STELLAR_PUBLICK_KEY;
+    setNeedsTrust(false);
+    if (!isFocused || !walletAddress || !toToken?.issuer || toToken.code === 'XLM') return;
+    let cancelled = false;
+    new StellarSdk.Horizon.Server(STELLAR_URL.URL)
+      .loadAccount(walletAddress)
+      .then((account) => {
+        if (cancelled) return;
+        const trusted = account.balances?.some(
+          (b) => b.asset_code === toToken.code && b.asset_issuer === toToken.issuer
+        );
+        setNeedsTrust(!trusted);
+      })
+      .catch(() => {});
+    return () => { cancelled = true; };
+  }, [isFocused, toToken?.code, toToken?.issuer, state?.STELLAR_PUBLICK_KEY]);
 
   useEffect(() => {
     if (FROM_TOKEN && TO_TOKEN) {
@@ -699,6 +728,48 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     throw new Error('Restoring archived swap data timed out. Please try again.');
   };
 
+  const ensureSwapTrustline = async (token, walletAddress) => {
+    if (!token?.issuer || (token.code === 'XLM' && !token.issuer)) return null;
+    const asset = new StellarSdk.Asset(token.code, token.issuer);
+
+    const server = new StellarSdk.Horizon.Server(STELLAR_URL.URL);
+    const account = await server.loadAccount(walletAddress);
+    const trusted = account.balances?.some(
+      (b) => b.asset_code === asset.getCode() && b.asset_issuer === asset.getIssuer()
+    );
+    if (trusted) return null;
+
+    let fee = StellarSdk.BASE_FEE;
+    try {
+      fee = String(Math.max(Number(StellarSdk.BASE_FEE), Number(await server.fetchBaseFee())));
+    } catch {}
+
+    const trustTx = new StellarSdk.TransactionBuilder(account, {
+      fee,
+      networkPassphrase: SOROSWAP_PASSPHRASE,
+    })
+      .addOperation(StellarSdk.Operation.changeTrust({ asset }))
+      .setTimeout(120)
+      .build();
+
+    setSwapPhase('trusting');
+    await signSoroswapTransaction(trustTx);
+    try {
+      const { hash } = await submitWithTimeoutRecovery(server, trustTx);
+      setNeedsTrust(false);
+      setSwapPhase('swapping');
+      return hash;
+    } catch (error) {
+      const codes = error?.response?.data?.extras?.result_codes;
+      console.error('Trustline submit failed:', codes || error?.message);
+      throw new Error(
+        codes?.transaction === 'tx_insufficient_balance' || codes?.operations?.includes('op_low_reserve')
+          ? `Not enough XLM to add a ${asset.getCode()} trustline (0.5 XLM reserve needed)`
+          : `Could not add ${asset.getCode()} trustline. Please try again.`
+      );
+    }
+  };
+
  const executeSoroswap = async () => {
   const walletAddress = state?.STELLAR_PUBLICK_KEY;
 
@@ -730,7 +801,21 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     slippageBps: toSoroswapSlippageBps(optionalSlippage),
   };
 
-  let { prepared, transaction } = await prepareSoroswapSwap(payload, walletAddress);
+  const trustlineHash = await ensureSwapTrustline(toToken, walletAddress);
+
+  const PREPARE_ATTEMPTS = trustlineHash ? 4 : 1;
+  let prepared;
+  let transaction;
+  for (let attempt = 1; ; attempt++) {
+    try {
+      ({ prepared, transaction } = await prepareSoroswapSwap(payload, walletAddress));
+      break;
+    } catch (error) {
+      if (attempt >= PREPARE_ATTEMPTS) throw error;
+      console.warn(`Soroswap prepare after new trustline failed (attempt ${attempt}), retrying:`, error?.message);
+      await new Promise((r) => setTimeout(r, 4000));
+    }
+  }
 
   if (IS_TESTNET && Platform.OS === 'android') {
     const archivedKeys = getArchivedFootprintKeys(transaction);
@@ -993,11 +1078,12 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
     }
 
     if (response?.err?.status) {
-      throw new Error(
+      const error = new Error(
         response?.err?.message ||
         response?.message ||
         `Soroswap ${path} failed`
       );
+      throw error;
     }
 
     return response?.data ?? response;
@@ -1047,7 +1133,10 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
 };
 
   const handleSwap = async () => {
+    if (swapInFlight.current) return;
+    swapInFlight.current = true;
     settokenBurn(true);
+    setSwapPhase('swapping');
     try {
       if (activeProvider === 'Soroswap') {
 
@@ -1154,6 +1243,11 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
             amount: fromAmount,
             publicKey:
               state?.STELLAR_PUBLICK_KEY,
+            onTrustStart: () => setSwapPhase('trusting'),
+            onTrustDone: () => {
+              setNeedsTrust(false);
+              setSwapPhase('swapping');
+            },
           });
 
         if (respo.status === true) {
@@ -1500,12 +1594,20 @@ const AMMSwap = ({ FROM_TOKEN = null, TO_TOKEN = null }) => {
               // (!fromAmount || parseFloat(fromAmount) <= 0 || parseFloat(fromBal) === 0 || parseFloat(fromAmount) > parseFloat(fromBal)) && styles.disabledButton,
             ]}
             // disabled={!fromAmount || parseFloat(fromAmount) <= 0 || isLoading || tokenBurn || parseFloat(fromBal) === 0 || parseFloat(fromAmount) > parseFloat(fromBal)}
+            disabled={isLoading || tokenBurn}
             onPress={() => { handleSwap() }}
           >
-            {isLoading || tokenBurn ? (
+            {tokenBurn && swapPhase ? (
+              <View style={{ flexDirection: 'row', alignItems: 'center' }}>
+                <ActivityIndicator color="#FFFFFF" size="small" />
+                <Text style={[styles.swapActionButtonText, { marginLeft: 8 }]}>
+                  {swapPhase === 'trusting' ? 'Trusting...' : 'Swapping...'}
+                </Text>
+              </View>
+            ) : isLoading || tokenBurn ? (
               <ActivityIndicator color="#FFFFFF" size="small" />
             ) : (
-              <Text style={styles.swapActionButtonText}>Swap Tokens</Text>
+              <Text style={styles.swapActionButtonText}>{needsTrust ? 'Trust & Swap' : 'Swap Tokens'}</Text>
             )}
           </TouchableOpacity>
 

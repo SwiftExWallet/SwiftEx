@@ -115,6 +115,8 @@ async function ExecuteAquariusSwap({
     amount,
     slippageBps = 100,
     baseFeeStroops = '600000',
+    onTrustStart,
+    onTrustDone,
 }) {
     if (!assetIn) throw new Error('assetIn is required');
     if (!assetOut) throw new Error('assetOut is required');
@@ -171,6 +173,7 @@ async function ExecuteAquariusSwap({
         }
 
         if (!isTrusted(assetOut, account)) {
+            onTrustStart?.();
             const trustTx = new StellarSdk.TransactionBuilder(account, {
                 fee: baseFeeStroops,
                 networkPassphrase
@@ -186,6 +189,7 @@ async function ExecuteAquariusSwap({
             }
             const signedTransaction =StellarSdk.TransactionBuilder.fromXdr(signedXDR,networkPassphrase);
             await submitWithTimeoutRecovery(horizon,signedTransaction);
+            onTrustDone?.();
             account = await horizon.loadAccount(publicKey);
         }
 
@@ -263,4 +267,4 @@ async function ExecuteAquariusSwap({
         };
     }
 }
-export { GetAquariusSwapQuote, ExecuteAquariusSwap };
+export { GetAquariusSwapQuote, ExecuteAquariusSwap, submitWithTimeoutRecovery };
