@@ -6,9 +6,10 @@
 // Keep these allowlists in sync with the contracts the backend actually uses.
 // A swap that targets anything else is REFUSED (fail closed).
 import { ethers } from 'ethers';
+import { providerForChain } from './hedgedRpc';
 import { parseQuantity, assertReasonableFee } from './signingReview';
 import { assertFusionFeeOrder, isFusionSettlement } from './fusionCheck';
-import { decodeFusionExtension } from './fusionExtension';
+import { decodeExtension, decodeFusionExtension } from './fusionExtension';
 
 const lc = (a) => String(a ?? '').toLowerCase();
 const ZERO = '0x0000000000000000000000000000000000000000';
@@ -53,6 +54,8 @@ export const WRAPPED_NATIVE = {
   43114: '0xb31f66aa3c1e785363f0875a1b74e27b85fd66c7',
 };
 const UNWRAP_WETH_FLAG = 1n << 247n;
+const USE_PERMIT2_FLAG = 1n << 248n;
+const UINT160_MAX = (1n << 160n) - 1n;
 const isNativePlaceholder = (a) => [ZERO, '0xeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee'].includes(lc(a));
 
 const routersFor = (chainId) => (UNISWAP_ROUTERS[Number(chainId)] || []);
@@ -106,9 +109,8 @@ export const assertUniswapTxs = (rawTxs, { wallet, fromToken, amountWei, isNativ
   return chainId;
 };
 
-/** Reject backend gas settings far above the live network price. */
-export const assertSwapFees = async (rawTxs, rpcUrl) => {
-  const provider = new ethers.providers.JsonRpcProvider(rpcUrl);
+export const assertSwapFees = async (rawTxs, rpcUrl, chainConfig) => {
+  const provider = chainConfig ? providerForChain(chainConfig, rpcUrl) : new ethers.providers.JsonRpcProvider(rpcUrl);
   const networkGasPrice = await provider.getGasPrice();
   for (const tx of rawTxs) {
     assertReasonableFee({
@@ -124,10 +126,16 @@ export const assertSwapFees = async (rawTxs, rpcUrl) => {
  * minTakingAmount: the minimum the user was shown on the confirm screen (same-chain only).
  * extension: the order extension hex that will be submitted with the order (needed when
  *   1inch adds a fee and the receiver is its settlement contract).
+ * permit2: { makerPermit } when the app asked for a Permit2 order (fusionPermit2Flow.js): the
+ *   order must use Permit2 and carry exactly that makerPermit ('0x' = none). Same-chain only.
+ * eip2612: { makerPermit } when the app signed an EIP-2612 permit (gasless, fusionEip2612.js):
+ *   the order must not use Permit2 and must carry exactly that makerPermit. Same-chain only.
  */
 export const assertFusionOrder = (typedData, {
   wallet, fromToken, toToken, amountWei, chainId, crossChain, minTakingAmount, skipContractCheck, extension,
+  permit2, eip2612,
 }) => {
+  if (permit2 && eip2612) fail('order cannot use two permits');
   if (!typedData?.message || !typedData?.domain) fail('malformed order');
   const { domain, message: m, primaryType } = typedData;
   if (primaryType !== 'Order') fail(`unexpected order type ${primaryType}`);
@@ -155,9 +163,40 @@ export const assertFusionOrder = (typedData, {
     if (m.receiver && lc(m.receiver) !== ZERO && lc(m.receiver) !== lc(wallet)) {
       // Fee-bearing order: receiver is 1inch's settlement contract, which forwards to the
       // recipient in the extension. Accepted only under the rules in fusionCheck.js.
-      assertFusionFeeOrder(m, extension, { wallet, chainId, minTakingAmount, unwrapNative: buysNative });
+      assertFusionFeeOrder(m, extension, { wallet, chainId, minTakingAmount, unwrapNative: buysNative, permit2, eip2612 });
+    } else if (permit2) {
+      assertPermit2NoFeeOrder(m, extension, permit2);
+    } else if (eip2612) {
+      assertEip2612NoFeeOrder(m, extension, eip2612);
     }
+  } else if (permit2) {
+    fail('Permit2 is for same-chain swaps only');
+  } else if (eip2612) {
+    fail('Permit is for same-chain swaps only');
   }
+};
+
+const assertEip2612NoFeeOrder = (m, extension, eip2612) => {
+  if (BigInt(String(m.makerTraits)) & USE_PERMIT2_FLAG) fail('order uses an unexpected permit');
+  if (typeof extension !== 'string' || extension.length <= 2) fail('order is missing its permit');
+  let hash;
+  try { hash = BigInt(ethers.utils.keccak256(extension)); } catch (e) { fail('malformed order extension'); }
+  if ((BigInt(String(m.salt)) & UINT160_MAX) !== (hash & UINT160_MAX)) {
+    fail('order extension does not match the signed order');
+  }
+  let makerPermit;
+  try { ({ makerPermit } = decodeExtension(extension)); } catch (e) { fail('malformed order extension'); }
+  if (lc(makerPermit) !== lc(eip2612.makerPermit)) fail('order has an unexpected permit');
+};
+
+const assertPermit2NoFeeOrder = (m, extension, permit2) => {
+  if (!(BigInt(String(m.makerTraits)) & USE_PERMIT2_FLAG)) fail('order does not use Permit2');
+  const hasExt = typeof extension === 'string' && extension.length > 2;
+  let makerPermit = '0x';
+  if (hasExt) {
+    try { ({ makerPermit } = decodeExtension(extension)); } catch (e) { fail('malformed order extension'); }
+  }
+  if (lc(makerPermit) !== lc(permit2.makerPermit)) fail('order has an unexpected permit');
 };
 
 /**

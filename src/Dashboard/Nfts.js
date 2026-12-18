@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { View, Text, TextInput, StyleSheet, Image, TouchableOpacity, ActivityIndicator, Keyboard, KeyboardAvoidingView, Platform, ScrollView } from 'react-native';
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ethers } from 'ethers';
+import { providerForChain } from '../utilities/hedgedRpc';
 import { useSelector } from 'react-redux';
 import { Paste } from '../utilities/utilities';
 import {
@@ -27,7 +28,7 @@ const Nfts = () => {
 
   const getTokensInfo = async (tokenAddress, networkRpc, networkName, walletAddress) => {
     try {
-      const provider = new ethers.providers.JsonRpcProvider(networkRpc);
+      const provider = providerForChain(params?.selectedChain, networkRpc);
       const tokenContract = new ethers.Contract(tokenAddress, ERC20_ABI, provider);
       const [tokenBalance, decimals, symbol, name] = await Promise.all([
         tokenContract.balanceOf(walletAddress),

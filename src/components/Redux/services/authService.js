@@ -285,7 +285,9 @@ async function getDirectoryUri(uri) {
 const getMaticBalance = async (address) => {
   try {
     if (address) {
-      const provider = new ethers.providers.JsonRpcProvider(RPC.MATICRPC);
+      const { CHAINS } = require("../../../utilities/TokenUtils");
+      const { providerForChain } = require("../../../utilities/hedgedRpc");
+      const provider = providerForChain(CHAINS.POL, RPC.MATICRPC);
       const MaticBalance = await provider.getBalance(address);
       const balanceInEth = ethers.utils.formatEther(MaticBalance);
       AsyncStorage.setItem("MaticBalance", balanceInEth);

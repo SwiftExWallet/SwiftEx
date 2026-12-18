@@ -17,6 +17,7 @@ import {
     StrKey,
 } from "@stellar/stellar-sdk/axios";
 import { Buffer } from "buffer";
+import { hedgedOrNull } from "../utilities/hedgedRpc";
 import { PPOST, proxyRequest } from "../Dashboard/exchange/crypto-exchange-front-end-main/src/api";
 
 const { TransactionSigner, StellarSigner } = NativeModules;
@@ -71,7 +72,9 @@ function instrumentProvider(provider) {
  * limits, "archive node requires personal token" errors, timeouts, etc.
  * Throws the last error only if every url fails.
  */
-async function withRpcFallback(rpcUrls, operationFn, { label = "rpc-op" } = {}) {
+async function withRpcFallback(rpcUrls, operationFn, { label = "rpc-op", chainConfig } = {}) {
+    const hedged = hedgedOrNull(chainConfig);
+    if (hedged) return operationFn(hedged);
     let lastError;
     for (const url of rpcUrls) {
         try {
@@ -527,7 +530,7 @@ async function sendDepositViaNativeSigner({
                     ]);
                 return { network, code, tokenBalance, nativeBalance, pendingNonce, latestNonce };
             },
-            { label: "pre-tx reads" }
+            { label: "pre-tx reads", chainConfig }
         );
 
     if (activeChain !== undefined && activeChain !== null && String(network.chainId) !== String(activeChain)) {
@@ -582,7 +585,7 @@ async function sendDepositViaNativeSigner({
             }
             return { gasEstimate: gasEstimateResult.value, feeData: feeDataResult.value };
         },
-        { label: "gas estimate + fee data" }
+        { label: "gas estimate + fee data", chainConfig }
     );
 
     const gasLimit = gasEstimate.mul(GAS_BUFFER_NUM).div(GAS_BUFFER_DEN);
@@ -767,7 +770,7 @@ export async function NearIntentSwapExecute({
             withRpcFallback(
                 rpcUrls,
                 (provider) => provider.waitForTransaction(txHash, 1),
-                { label: "confirmation" }
+                { label: "confirmation", chainConfig }
             ),
             TX_CONFIRMATION_TIMEOUT_MS,
             "Transaction confirmation timed out"

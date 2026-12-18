@@ -34,12 +34,9 @@ export const PERPS_BLOCKED_COUNTRIES = ['US', 'GB', 'HK'];
 //          github.com/asterdex/api-docs demo/aster-code.py
 export const PERPS_BUILDER_FEE = null;
 
-// ------------------------------------------------------------------ Stellar funds (dev only)
 // Deposit from Stellar USDC into Perps (Circle CCTP Stellar -> Arbitrum, our router + AsterDepositor)
-// and Withdraw to the wallet's Stellar address. OFF in release builds: the SwiftEx relayer that
-// completes the Arbitrum side does not exist yet, so a release deposit would sit unrelayed.
 // When false, no Stellar option appears anywhere and Perps funds behave exactly as before.
-export const PERPS_STELLAR_FUNDS_ENABLED = __DEV__;
+export const PERPS_STELLAR_FUNDS_ENABLED = true;
 
 // While true, the deposit's last step only SIMULATES the signed transaction (Soroban
 // simulateTransaction, free, nothing submitted). The submit path exists and is unit-tested; flip

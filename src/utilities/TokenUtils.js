@@ -9,6 +9,7 @@ import { ethers } from "ethers";
 import { getCachedTokenList } from "./TokenListCache";
 import { scopedKey } from "./networkScope";
 import { STELLAR_USDC_ISSUER } from "./stellarAssets";
+import { hedgedOrNull } from "./hedgedRpc";
 const BASEROUTE = `${REACT_APP_HOST}/v1/portfolio/`;
 
 const providerCache = new Map();
@@ -1133,6 +1134,9 @@ export const getProvider = async (chainKey) => {
   const config = CHAINS[chainKey];
   if (!config) throw new Error(`Unknown chain: ${chainKey}`);
 
+  const hedged = hedgedOrNull(config);
+  if (hedged) return hedged;
+
   const cached = providerCache.get(chainKey);
   if (cached) return cached;
 
@@ -1157,6 +1161,8 @@ export const getProvider = async (chainKey) => {
 
 export const callWithFallback = async (chainKey, fn) => {
   const config = CHAINS[chainKey];
+  const hedged = hedgedOrNull(config);
+  if (hedged) return fn(hedged);
   let lastError = null;
 
   for (const url of config.backupRPCUrls) {

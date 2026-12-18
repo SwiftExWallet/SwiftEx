@@ -10,9 +10,17 @@ const isInsufficientFunds = (e) =>
 const isAlreadyKnown = (e) =>
   /already known|known transaction|already imported|alreadyknown/i.test(String(e?.body || e?.message || ''));
 
-export async function ensureFusionAllowance(tokenAddress, walletAddress, amountBN, provider, chainId) {
+export const FUSION_SPENDERS = Object.freeze({
+  LOP: '0x111111125421ca6dc452d289314280a0f8842a65',
+  PERMIT2: '0x000000000022d473030f116ddee9f6b43ac78ba3',
+});
+
+export async function ensureFusionAllowance(tokenAddress, walletAddress, amountBN, provider, chainId, spender = FUSION_SPENDERS.LOP) {
   try {
-    const limitOrderProtocol = '0x111111125421ca6dc452d289314280a0f8842a65';
+    if (!Object.values(FUSION_SPENDERS).includes(String(spender).toLowerCase())) {
+      throw new Error('Unknown approval spender.');
+    }
+    const limitOrderProtocol = String(spender).toLowerCase();
     const erc20AllowanceAbi = [
       'function allowance(address owner, address spender) view returns (uint256)',
       'function approve(address spender, uint256 amount) returns (bool)',

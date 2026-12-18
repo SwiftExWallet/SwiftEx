@@ -38,7 +38,7 @@ const toBig = (v, what) => {
  * Throws `Swap blocked: ...` unless the fee-bearing order is safe to sign.
  * Call only when message.receiver is neither the wallet nor zero.
  */
-export const assertFusionFeeOrder = (message, extension, { wallet, chainId, minTakingAmount, unwrapNative = false }) => {
+export const assertFusionFeeOrder = (message, extension, { wallet, chainId, minTakingAmount, unwrapNative = false, permit2, eip2612 }) => {
   // TEMP: log the settlement address per chain so it can be confirmed and added to FUSION_SETTLEMENT.
   console.log('[FUSION_SETTLEMENT_CHECK]', JSON.stringify({
     chainId: Number(chainId),
@@ -54,7 +54,11 @@ export const assertFusionFeeOrder = (message, extension, { wallet, chainId, minT
   if (!(traits & HAS_EXTENSION)) fail('order extension is not enabled');
   if (!(traits & POST_INTERACTION_CALL)) fail('order would not forward funds to your wallet');
   if (traits & PRE_INTERACTION_CALL) fail('order has an unexpected pre-interaction');
-  if (traits & USE_PERMIT2) fail('order uses an unexpected permit');
+  if (permit2) {
+    if (!(traits & USE_PERMIT2)) fail('order does not use Permit2');
+  } else if (traits & USE_PERMIT2) {
+    fail('order uses an unexpected permit');
+  }
   // Unwrap is expected only when the user is buying the native coin.
   if ((traits & UNWRAP_WETH) && !unwrapNative) fail('order has an unexpected unwrap');
 
@@ -74,7 +78,11 @@ export const assertFusionFeeOrder = (message, extension, { wallet, chainId, minT
   }
   if (lc(raw.takingAmountData) !== lc(raw.makingAmountData)) fail('order extension is inconsistent');
   for (const f of ['makerAssetSuffix', 'takerAssetSuffix', 'predicate', 'makerPermit', 'preInteraction', 'customData']) {
-    if (raw[f] !== '0x') fail(`order has an unexpected ${f}`);
+    if (f === 'makerPermit' && (permit2 || eip2612)) {
+      if (lc(raw.makerPermit) !== lc((permit2 || eip2612).makerPermit)) fail('order has an unexpected permit');
+    } else if (raw[f] !== '0x') {
+      fail(`order has an unexpected ${f}`);
+    }
   }
   if (x.chainedPostInteraction) fail('order has an unexpected extra interaction');
   if (x.flags & ~1) fail('order extension has unknown flags');

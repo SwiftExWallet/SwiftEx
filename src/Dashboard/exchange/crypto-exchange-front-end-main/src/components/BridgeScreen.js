@@ -186,6 +186,16 @@ function bridgeSourceWallet(transfer) {
     : transfer.evmAddress;
 }
 
+const CANCELLABLE_STATUSES = ['APPROVAL_SIGNATURE_REQUIRED', 'BURN_SIGNATURE_REQUIRED'];
+function isCancellableUnsigned(transfer) {
+  return (
+    !!transfer?.id &&
+    transfer.direction === STELLAR_TO_EVM &&
+    CANCELLABLE_STATUSES.includes(transfer.status) &&
+    !transfer.sourceTxHash
+  );
+}
+
 async function bridgeAuthHeaders(walletAddressOverride) {
   const deviceToken = await getToken();
   const walletAddress =
@@ -1138,6 +1148,21 @@ export default function BridgeScreen({directionEnable}) {
     return updated;
   }, []);
 
+  const cancelUnsignedTransfer = useCallback(async currentTransfer => {
+    if (!isCancellableUnsigned(currentTransfer)) return null;
+    try {
+      const cancelled = await apiRequest(`/bridge/${currentTransfer.id}/cancel`, {
+        method: 'POST',
+        walletAddress: bridgeSourceWallet(currentTransfer),
+      });
+      reverseIdempotencyRef.current = null;
+      return cancelled || null;
+    } catch (error) {
+      console.warn('Bridge cancel failed:', error?.message);
+      return null;
+    }
+  }, []);
+
   const processSigningRequest = useCallback(
     async currentTransfer => {
       const request = currentTransfer?.signingRequest;
@@ -1171,6 +1196,15 @@ export default function BridgeScreen({directionEnable}) {
       }
     },
     [signEvm, signStellar],
+  );
+
+  const transferRef = useRef(null);
+  transferRef.current = transfer;
+  useEffect(
+    () => () => {
+      if (!processingRef.current) cancelUnsignedTransfer(transferRef.current);
+    },
+    [cancelUnsignedTransfer],
   );
 
   useEffect(() => {
@@ -1264,6 +1298,7 @@ export default function BridgeScreen({directionEnable}) {
   }, [processSigningRequest, transfer]);
 
   const reset = () => {
+    if (!processingRef.current) cancelUnsignedTransfer(transfer);
     setAmount('');
     setDirection(EVM_TO_STELLAR);
     setSourceChain(DEFAULT_SOURCE_CHAIN);

@@ -1,6 +1,7 @@
 import { NativeModules } from "react-native";
 import { ethers } from "ethers";
 import { CHAINS } from "./TokenUtils";
+import { hedgedOrNull, providerForChain } from "./hedgedRpc";
 import { PPOST, proxyRequest } from "../Dashboard/exchange/crypto-exchange-front-end-main/src/api";
 
 const GAS_PRICE_BUFFER_PCT = 120; // 20% extra
@@ -28,7 +29,7 @@ export const evmTxManager = async (chainName, fromAddress, amount, toAddress) =>
     }
 
     async function prepareUnsignedTxForNativeSign(config) {
-        const provider = new ethers.providers.JsonRpcProvider(config.rpcUrl);
+        const provider = providerForChain(config);
 
         const [balance, nonce, feeData] = await Promise.all([
             provider.getBalance(fromAddress),
@@ -110,7 +111,7 @@ export const evmTxManager = async (chainName, fromAddress, amount, toAddress) =>
             chainConfig.chainId
         );
 
-        const provider = new ethers.providers.JsonRpcProvider(chainConfig.rpcUrl);
+        const provider = providerForChain(chainConfig);
         const txResponse = await provider.sendTransaction(signedResult.signedTx.slice(2));
 
         return {
@@ -141,6 +142,8 @@ export const fustionEvmTxManager = async (chainName, fromAddress, amount, toAddr
     const rpcUrls = [chainConfig.rpcUrl, ...(chainConfig.backupRPCUrls || [])];
 
     async function withRpcFallback(operationFn) {
+        const hedged = hedgedOrNull(chainConfig);
+        if (hedged) return operationFn(hedged);
         let lastError;
         for (const url of rpcUrls) {
             try {

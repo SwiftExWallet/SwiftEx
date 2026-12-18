@@ -1,4 +1,3 @@
-// Perps funds <-> the wallet's Stellar USDC. Shown only when PERPS_STELLAR_FUNDS_ENABLED (dev builds).
 //  - StellarDepositPanel: Stellar USDC -> Perps (router bridge_to_aster, Circle CCTP, SwiftEx relayer).
 //  - StellarWithdrawPanel: Perps -> Stellar wallet (Arbitrum USDC under the hood). "Coming soon"
 //    while the withdraw contract is not deployed (nothing is signed).

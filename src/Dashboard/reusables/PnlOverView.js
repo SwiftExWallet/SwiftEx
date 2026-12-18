@@ -13,6 +13,7 @@ import {
     Share,
     PanResponder,
 } from "react-native";
+import AsyncStorage from "@react-native-async-storage/async-storage";
 import DateTimePicker from "@react-native-community/datetimepicker";
 import Svg, {
     Circle,
@@ -48,6 +49,13 @@ if (
 ) {
     UIManager.setLayoutAnimationEnabledExperimental(true);
 }
+
+const PNL_METHOD_KEY = "pnl_cost_method";
+const PNL_METHODS = [
+    ["fifo", "FIFO"],
+    ["lifo", "LIFO"],
+];
+const methodParam = (method) => (method === "lifo" ? "&method=lifo" : "&method=fifo");
 
 const getTheme = (activeTheme) => ({
     bg: activeTheme.cardBg,
@@ -975,6 +983,8 @@ const PnlOverView = ({
     const [toDate, setToDate] = useState(() => getRawRange("1week").to);
     const [showFromPicker, setShowFromPicker] = useState(false);
     const [showToPicker, setShowToPicker] = useState(false);
+    const [costMethod, setCostMethod] = useState(null);
+    const fetchSeq = useRef(0);
 
     const pnlCardRef = useRef();
     const isPanelOpen = bottomSheet === "share" || bottomSheet === "export";
@@ -992,16 +1002,30 @@ const PnlOverView = ({
     }, [selectedTimeline]);
 
     useEffect(() => {
-        fetchPnl();
-    }, [refresh, selectedTimeline, stellarKey]);
+        AsyncStorage.getItem(PNL_METHOD_KEY)
+            .then((v) => setCostMethod(v === "lifo" ? "lifo" : "fifo"))
+            .catch(() => setCostMethod("fifo"));
+    }, []);
+
+    const changeCostMethod = (method) => {
+        if (method === costMethod) return;
+        setCostMethod(method);
+        AsyncStorage.setItem(PNL_METHOD_KEY, method).catch(() => {});
+    };
+
+    useEffect(() => {
+        if (costMethod) fetchPnl();
+    }, [refresh, selectedTimeline, stellarKey, costMethod]);
 
     const fetchPnl = async () => {
         if (!stellarKey) return;
+        const seq = ++fetchSeq.current;
         setLoading(true);
         const { from, to } = getRawRange(selectedTimeline);
-        const url = `${FOLIO_BASE_ROUTE}/pnl?address=${stellarKey}&from=${formatDate(from)}&to=${formatDate(to)}&nocache=true&summary=false`;
+        const url = `${FOLIO_BASE_ROUTE}/pnl?address=${stellarKey}&from=${formatDate(from)}&to=${formatDate(to)}&nocache=true&summary=false${methodParam(costMethod)}`;
         try {
             const res = await apiHelper.get(url);
+            if (seq !== fetchSeq.current) return;
             if (res?.success && res?.data) {
                 setPnlInfo(res.data);
                 onSummaryUpdate?.(res.data);
@@ -1009,10 +1033,11 @@ const PnlOverView = ({
                 setPnlInfo(null);
             }
         } catch (e) {
+            if (seq !== fetchSeq.current) return;
             console.error("PnlOverView fetch error:", e);
             setPnlInfo(null);
         } finally {
-            setLoading(false);
+            if (seq === fetchSeq.current) setLoading(false);
         }
     };
 
@@ -1023,7 +1048,7 @@ const PnlOverView = ({
             const from = formatDate(fromDate);
             const to = formatDate(toDate);
             const res = await apiHelper.get(
-                `${FOLIO_BASE_ROUTE}/pnl?address=${stellarKey}&from=${from}&to=${to}&nocache=true&summary=false&excel=true`,
+                `${FOLIO_BASE_ROUTE}/pnl?address=${stellarKey}&from=${from}&to=${to}&nocache=true&summary=false&excel=true${methodParam(costMethod)}`,
             );
             if (res?.success && res?.data) {
                 await buildXlsxZip(res.data, exportPeriodLabel(selectedTimeline, fromDate, toDate), stellarKey);
@@ -1275,6 +1300,28 @@ const PnlOverView = ({
                             />
                             <Text style={styles.secondaryActionText}>Detailed P&L</Text>
                         </TouchableOpacity>
+                    </View>
+
+                    <View style={styles.methodRow}>
+                        <Text style={styles.methodLabel}>Cost basis</Text>
+                        <View style={styles.methodToggle}>
+                            {PNL_METHODS.map(([method, label]) => {
+                                const active = (costMethod ?? "fifo") === method;
+                                return (
+                                    <TouchableOpacity
+                                        key={method}
+                                        activeOpacity={0.8}
+                                        disabled={loading}
+                                        onPress={() => changeCostMethod(method)}
+                                        style={[styles.methodBtn, active && styles.methodBtnActive]}
+                                    >
+                                        <Text style={[styles.methodText, active && styles.methodTextActive]}>
+                                            {label}
+                                        </Text>
+                                    </TouchableOpacity>
+                                );
+                            })}
+                        </View>
                     </View>
 
                     <View
@@ -1957,6 +2004,25 @@ const createStyles = (theme) =>
             borderRadius: 8,
             backgroundColor: `${theme.border}55`,
         },
+        methodRow: {
+            flexDirection: "row",
+            alignItems: "center",
+            justifyContent: "space-between",
+            marginTop: 10,
+        },
+        methodLabel: { color: theme.dim, fontSize: 12, fontWeight: "600" },
+        methodToggle: {
+            flexDirection: "row",
+            padding: 3,
+            borderRadius: 999,
+            backgroundColor: theme.card,
+            borderWidth: 0.8,
+            borderColor: theme.border,
+        },
+        methodBtn: { paddingHorizontal: 14, paddingVertical: 5, borderRadius: 999 },
+        methodBtnActive: { backgroundColor: theme.purple },
+        methodText: { color: theme.dim, fontSize: 12, fontWeight: "800", letterSpacing: 0.3 },
+        methodTextActive: { color: "#fff" },
         chartToggleBtn: { paddingHorizontal: 10, paddingVertical: 4, borderRadius: 6 },
         chartToggleBtnActive: { backgroundColor: `${theme.purple}33` },
         chartToggleText: { color: theme.dim, fontSize: 11, fontWeight: "700" },

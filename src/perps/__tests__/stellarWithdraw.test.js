@@ -115,9 +115,9 @@ describe("feature flag", () => {
     return on;
   };
 
-  test("dev flag = __DEV__ (off in release builds)", () => {
+  test("flag on in all builds, deposit still simulate-only", () => {
     const src = fs.readFileSync(path.join(__dirname, "../config.js"), "utf8");
-    expect(src).toMatch(/export const PERPS_STELLAR_FUNDS_ENABLED = __DEV__;/);
+    expect(src).toMatch(/export const PERPS_STELLAR_FUNDS_ENABLED = true;/);
     expect(src).toMatch(/export const PERPS_STELLAR_DEPOSIT_SIMULATE_ONLY = true;/);
   });
 

@@ -20,11 +20,15 @@ import Icon from "../../icon";
 import { ethers } from "ethers";
 import { WALLET_CONNECT_INFO, WALLET_CONNECT_PROJECT_ID } from "../constants";
 import { CHAINS } from "../../utilities/TokenUtils";
+import { hedgedOrNull, isReadMethod, providerForChain } from "../../utilities/hedgedRpc";
 import { nativeSign } from "../../utilities/NativeSign";
 import {
   normalizeDappTx, assertReasonableFee, maxNetworkFee, decodeTokenCall,
   decodeTypedData, decodeStellarTx, stellarNetworkFromChainId, stellarPassphrase, shortAddr,
 } from "../../utilities/signingReview";
+import {
+  EIP5792_ERRORS, buildCapabilities, parseSendCallsParams, newBundleId, buildCallsStatus,
+} from "../../utilities/eip5792";
 import CustomInfoProvider from "../exchange/crypto-exchange-front-end-main/src/components/CustomInfoProvider";
 import DeviceInfo from "react-native-device-info";
 import messaging from "@react-native-firebase/messaging";
@@ -43,6 +47,7 @@ const SUPPORTED_METHODS = [
   "eth_getTransactionCount", "eth_getTransactionByHash",
   "eth_getTransactionReceipt", "eth_getBlockByNumber", "eth_getBlockByHash",
   "eth_call", "eth_estimateGas", "eth_getLogs",
+  "wallet_getCapabilities", "wallet_sendCalls", "wallet_getCallsStatus",
 ];
 
 const SUPPORTED_EVENTS = ["accountsChanged", "chainChanged", "message", "connect", "disconnect"];
@@ -66,7 +71,32 @@ const AUTO_RESPOND_METHODS = new Set([
   "eth_call", "eth_estimateGas", "eth_getLogs",
   "wallet_switchEthereumChain", "wallet_addEthereumChain",
   "wallet_getPermissions", "wallet_requestPermissions", "wallet_watchAsset",
+  "wallet_getCapabilities", "wallet_getCallsStatus",
 ]);
+
+const BUNDLES_KEY = "wc_eip5792_bundles";
+const MAX_STORED_BUNDLES = 100;
+const BATCH_DEFERRED_GAS = ethers.BigNumber.from(1_000_000);
+const BATCH_RECEIPT_TIMEOUT_MS = 180_000;
+let bundlesCache = null;
+
+const readBundles = async () => {
+  if (!bundlesCache) {
+    try { bundlesCache = JSON.parse(await AsyncStorage.getItem(BUNDLES_KEY)) || {}; }
+    catch (_) { bundlesCache = {}; }
+  }
+  return bundlesCache;
+};
+
+const loadBundle = async (id) => (await readBundles())[id] ?? null;
+
+const saveBundle = async (bundle) => {
+  const all = await readBundles();
+  all[bundle.id] = { ...bundle, txHashes: [...bundle.txHashes] };
+  const ids = Object.keys(all).sort((a, b) => all[a].createdAt - all[b].createdAt);
+  while (ids.length > MAX_STORED_BUNDLES) delete all[ids.shift()];
+  await AsyncStorage.setItem(BUNDLES_KEY, JSON.stringify(all)).catch(() => { });
+};
 
 // ─── Theme ────────────────────────────────────────────────────────────────────
 const C = {
@@ -87,6 +117,16 @@ const getChainConfig = (wcChainId) =>
 const forwardRpcCall = async (wcChainId, method, params = []) => {
   const config = getChainConfig(wcChainId);
   if (!config?.rpcUrl) throw { code: -32601, message: `No RPC for chain: ${wcChainId}` };
+  const hedged = isReadMethod(method) ? hedgedOrNull(config) : null;
+  if (hedged) {
+    try {
+      return await hedged.send(method, params);
+    } catch (e) {
+      const inner = typeof e?.code === "number" ? e : typeof e?.error?.code === "number" ? e.error : null;
+      if (inner) throw { code: inner.code, message: inner.message, data: inner.data };
+      throw { code: -32603, message: e?.message || "RPC request failed" };
+    }
+  }
   const res = await fetch(config.rpcUrl, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -147,7 +187,7 @@ const prepareReview = async (event, walletAddress, stellarKey) => {
     case "eth_sendTransaction":
     case "eth_signTransaction": {
       const tx = normalizeDappTx(rpc.params?.[0], walletAddress);
-      const provider = new ethers.providers.JsonRpcProvider(chainConfig.rpcUrl);
+      const provider = providerForChain(chainConfig);
       const feeData = await provider.getFeeData();
       const networkGasPrice = feeData.gasPrice ?? feeData.maxFeePerGas;
       if (!networkGasPrice) throw new Error("Could not read the network gas price");
@@ -206,6 +246,42 @@ const prepareReview = async (event, walletAddress, stellarKey) => {
       const decoded = decodeTypedData(typedData, chainId);
       if (decoded.error) throw new Error(decoded.error);
       return { kind: "typed", chainConfig, typedData, decoded, danger: decoded.danger };
+    }
+
+    case "wallet_sendCalls": {
+      const parsed = parseSendCallsParams(rpc.params, walletAddress, chainId, SUPPORTED_CHAINS);
+      const provider = providerForChain(chainConfig);
+      const feeData = await provider.getFeeData();
+      const gasPrice = feeData.gasPrice ?? feeData.maxFeePerGas;
+      if (!gasPrice) throw new Error("Could not read the network gas price");
+      const baseNonce = await provider.getTransactionCount(walletAddress, "pending");
+
+      const calls = [];
+      for (let i = 0; i < parsed.calls.length; i++) {
+        const tx = normalizeDappTx(parsed.calls[i], walletAddress);
+        tx.gasPrice = gasPrice;
+        tx.nonce = baseNonce + i;
+        tx.chainId = chainConfig.chainId;
+        let estimateLater = false;
+        try {
+          const est = await provider.estimateGas({ to: tx.to, value: tx.value, data: tx.data, from: walletAddress });
+          tx.gasLimit = est.mul(120).div(100);
+        } catch (_) {
+          if (i > 0) { tx.gasLimit = BATCH_DEFERRED_GAS; estimateLater = true; }
+          else tx.gasLimit = ethers.BigNumber.from(300000);
+        }
+        assertReasonableFee(tx, gasPrice);
+        calls.push({ tx, token: decodeTokenCall(tx.data), estimateLater, fee: maxNetworkFee(tx) });
+      }
+
+      const fee = calls.reduce((a, c) => a.add(c.fee), ethers.BigNumber.from(0));
+      const value = calls.reduce((a, c) => a.add(c.tx.value), ethers.BigNumber.from(0));
+      const balance = await provider.getBalance(walletAddress).catch(() => null);
+      return {
+        kind: "calls", chainConfig, calls, fee, value, total: value.add(fee), balance,
+        bundleId: parsed.id, version: parsed.version, wcChainId: parsed.wcChainId,
+        danger: calls.some((c) => c.token?.unlimited || (c.token?.kind === "approveAll" && c.token.approved)),
+      };
     }
 
     default:
@@ -366,6 +442,22 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
         await autoRespondRequest(web3, event);
         return;
       }
+      if (method === "wallet_sendCalls") {
+        try {
+          const parsed = parseSendCallsParams(
+            event.params.request.params, walletAddressRef.current, event.params.chainId, SUPPORTED_CHAINS
+          );
+          if (parsed.id && await loadBundle(parsed.id)) {
+            throw Object.assign(new Error("Batch id already used"), { code: EIP5792_ERRORS.DUPLICATE_ID });
+          }
+        } catch (e) {
+          web3.respondSessionRequest({
+            topic: event.topic,
+            response: { id: event.id, jsonrpc: "2.0", error: { code: e?.code ?? -32602, message: e?.message ?? "Invalid params" } },
+          }).catch(() => { });
+          return;
+        }
+      }
       setTimeout(() => handleClose(), 1400);
       setRiskAck(false);
       setReview({ requestId: event.id, status: "loading" });
@@ -471,6 +563,21 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
         case "wallet_requestPermissions":
           return ok([{ parentCapability: "eth_accounts", date: Date.now() }]);
 
+        case "wallet_getCapabilities":
+          return ok(buildCapabilities(rpc.params, walletAddressRef.current, SUPPORTED_CHAINS));
+
+        case "wallet_getCallsStatus": {
+          const bundleId = rpc.params?.[0];
+          const bundle = typeof bundleId === "string" ? await loadBundle(bundleId) : null;
+          if (!bundle || !sameAddr(bundle.from, walletAddressRef.current)) {
+            return err(EIP5792_ERRORS.UNKNOWN_BUNDLE, "Unknown bundle id");
+          }
+          const receipts = await Promise.all(bundle.txHashes.map((h) =>
+            forwardRpcCall(bundle.wcChainId, "eth_getTransactionReceipt", [h]).catch(() => null)
+          ));
+          return ok(buildCallsStatus(bundle, receipts));
+        }
+
         default: {
           const result = await forwardRpcCall(chainId, method, rpc.params);
           return ok(result);
@@ -517,8 +624,11 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
     const method = rpc.method;
     const walletAddress = walletAddressRef.current;
 
-    const respondOk = async (result) =>
-      web3Ref.current.respondSessionRequest({ topic, response: { id, jsonrpc: "2.0", result } });
+    let responded = false;
+    const respondOk = async (result) => {
+      responded = true;
+      return web3Ref.current.respondSessionRequest({ topic, response: { id, jsonrpc: "2.0", result } });
+    };
     const respondErr = async (code, message) =>
       web3Ref.current.respondSessionRequest({ topic, response: { id, jsonrpc: "2.0", error: { code, message } } });
 
@@ -575,7 +685,7 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
 
           // Pre-signed by someone else; we only relay it.
           case "raw": {
-            const provider = new ethers.providers.JsonRpcProvider(chainConfig.rpcUrl);
+            const provider = providerForChain(chainConfig);
             const txRes = await provider.sendTransaction(r.raw);
             result = txRes.hash;
             break;
@@ -593,25 +703,62 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
             break;
           }
 
+          case "calls": {
+            const bundleId = r.bundleId ?? newBundleId();
+            if (await loadBundle(bundleId)) throw new Error("Batch id already used");
+            const bundle = {
+              id: bundleId, version: r.version, wcChainId: r.wcChainId, from: walletAddress,
+              total: r.calls.length, txHashes: [], aborted: false, createdAt: Date.now(),
+            };
+            await saveBundle(bundle);
+            const provider = providerForChain(chainConfig);
+            try {
+              for (let i = 0; i < r.calls.length; i++) {
+                const c = r.calls[i];
+                const tx = { ...c.tx };
+                if (c.estimateLater) {
+                  const prev = await provider.waitForTransaction(bundle.txHashes[i - 1], 1, BATCH_RECEIPT_TIMEOUT_MS);
+                  if (!prev || prev.status !== 1) throw new Error(`Call ${i} did not succeed. Batch stopped.`);
+                  const est = await provider.estimateGas({ to: tx.to, value: tx.value, data: tx.data, from: walletAddress });
+                  const gasLimit = est.mul(120).div(100);
+                  if (gasLimit.gt(c.tx.gasLimit)) throw new Error(`Call ${i + 1} needs more gas than approved. Batch stopped.`);
+                  tx.gasLimit = gasLimit;
+                }
+                const { txHash } = await nativeSign({ type: "evm_tx", chainConfig, walletAddress, tx });
+                bundle.txHashes.push(txHash);
+                await saveBundle(bundle);
+                if (i === 0) await respondOk({ id: bundleId });
+              }
+            } catch (e) {
+              bundle.aborted = true;
+              await saveBundle(bundle);
+              throw e;
+            }
+            break;
+          }
+
           default:
             throw new Error(`Unhandled method: ${method}`);
         }
       }
 
-      await respondOk(result);
+      if (!responded) await respondOk(result);
       setTxModalVisible(false);
       setTransactionRequest(null);
 
-      const isSign = method !== 'eth_sendTransaction' && method !== 'eth_sendRawTransaction' && !STELLAR_METHODS.includes(method);
+      const isSign = method !== 'eth_sendTransaction' && method !== 'eth_sendRawTransaction'
+        && method !== 'wallet_sendCalls' && !STELLAR_METHODS.includes(method);
       CustomInfoProvider.show(
         'success',
         'Approved',
-        isSign ? 'Signed successfully' : `Transaction sent — ${result?.substring?.(0, 12) ?? ''}...`
+        method === 'wallet_sendCalls'
+          ? `Batch sent — ${r.calls.length} transaction${r.calls.length > 1 ? 's' : ''}`
+          : isSign ? 'Signed successfully' : `Transaction sent — ${result?.substring?.(0, 12) ?? ''}...`
       );
 
     } catch (err) {
       console.error("approveTransaction:", err);
-      await respondErr(4001, err?.message || err?.toString() || 'Signing failed. Please try again.');
+      if (!responded) await respondErr(4001, err?.message || err?.toString() || 'Signing failed. Please try again.');
       setTxModalVisible(false);
       setTransactionRequest(null);
       CustomInfoProvider.show('error', '!Oops', 'Transaction failed. Please try again.');
@@ -834,6 +981,39 @@ const WalletSyncComponent = ({ visible, onClose, isDark }) => {
         if (r.balance && r.balance.lt(r.total)) warnings.push("Your balance is lower than the max total. The transaction may fail.");
         if (m === "eth_signTransaction") warnings.push("Transaction will be signed only. The dApp can broadcast it.");
         return { ...base, type: getTxType({ data: r.tx.data }, m), rows, warnings };
+      }
+
+      case "calls": {
+        const sym = r.chainConfig?.nativeToken?.symbol ?? "ETH";
+        const rows = [
+          ["Calls", String(r.calls.length)],
+          ["Total amount", fmtNative(r.value, sym), { danger: r.value.gt(0) }],
+          ["Max network fee", fmtNative(r.fee, sym)],
+          ["Max total", fmtNative(r.total, sym), { danger: true }],
+        ];
+        const warnings = [];
+        r.calls.forEach((c, i) => {
+          const n = `#${i + 1}`;
+          rows.push([`${n} ${getTxType({ data: c.tx.data })}`, c.tx.to, { mono: true }]);
+          if (c.tx.value.gt(0)) rows.push([`${n} Amount`, fmtNative(c.tx.value, sym), { danger: true }]);
+          if (c.token?.kind === "approve") {
+            rows.push([`${n} Approves spender`, c.token.spender, { mono: true, danger: true }]);
+            rows.push([`${n} Allowance`, c.token.unlimited ? "UNLIMITED" : c.token.amount.toString(), { danger: c.token.unlimited }]);
+            if (c.token.unlimited) warnings.push(`Call ${n}: UNLIMITED approval. The spender can take your entire balance of this token at any time.`);
+          } else if (c.token?.kind === "approveAll") {
+            rows.push([`${n} Operator`, c.token.spender, { mono: true, danger: true }]);
+            if (c.token.approved) warnings.push(`Call ${n} gives the operator control of ALL your NFTs in this collection.`);
+          } else if (c.token?.kind === "transfer" || c.token?.kind === "transferFrom") {
+            rows.push([`${n} Token recipient`, c.token.to, { mono: true }]);
+            rows.push([`${n} Token amount (raw)`, c.token.amount.toString()]);
+          }
+        });
+        warnings.push("Calls are sent one after another, not atomically. If one fails, the earlier ones stay on-chain.");
+        if (r.calls.some((c) => c.estimateLater)) {
+          warnings.push("Some calls are estimated after the earlier ones confirm. The max fee above is their upper limit.");
+        }
+        if (r.balance && r.balance.lt(r.total)) warnings.push("Your balance is lower than the max total. Some calls may fail.");
+        return { ...base, type: `Batch Transaction (${r.calls.length})`, rows, warnings };
       }
 
       case "raw": {

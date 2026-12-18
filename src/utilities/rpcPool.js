@@ -1,4 +1,5 @@
 import { ethers } from 'ethers';
+import { hedgedOrNull, rpcUrlsFor } from './hedgedRpc';
 
 // Round-robin over a chain's primary RPC plus its backupRPCUrls (CHAINS[x].backupRPCUrls).
 // Each call starts on the next endpoint in turn and falls through to the others on error,
@@ -8,10 +9,7 @@ import { ethers } from 'ethers';
 const cursors = {};
 const providerCache = {};
 
-export const rpcUrlsFor = (chain) => {
-  const backups = Array.isArray(chain?.backupRPCUrls) ? chain.backupRPCUrls : [];
-  return [...new Set([chain?.rpcUrl, ...backups].filter((u) => typeof u === 'string' && u.trim()))];
-};
+export { rpcUrlsFor };
 
 export const createRpcPool = (chain, chainId) => {
   const urls = rpcUrlsFor(chain);
@@ -28,11 +26,14 @@ export const createRpcPool = (chain, chainId) => {
     return providerCache[k];
   };
 
+  const hedged = hedgedOrNull(chain);
+
   /**
    * Run fn(provider) on the next endpoint in turn; on error try the rest.
    * isFinal(err) => true stops early for errors no other endpoint would fix.
    */
   const call = async (fn, { isFinal } = {}) => {
+    if (hedged) return fn(hedged);
     const start = (cursors[key] = ((cursors[key] ?? -1) + 1) % urls.length);
     let lastError;
     for (let i = 0; i < urls.length; i++) {

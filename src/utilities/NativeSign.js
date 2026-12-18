@@ -3,6 +3,7 @@ import { ethers } from 'ethers';
 import { PPOST, proxyRequest } from '../Dashboard/exchange/crypto-exchange-front-end-main/src/api';
 import { TransactionBuilder, Networks, Horizon } from '@stellar/stellar-sdk/axios';
 import { parseQuantity } from './signingReview';
+import { hedgedOrNull } from './hedgedRpc';
 const { TransactionSigner, StellarSigner } = NativeModules;
 
 const assertModule = (mod, name) => {
@@ -30,6 +31,8 @@ const getRpcUrls = (chainConfig) =>
     [chainConfig.rpcUrl, ...(chainConfig.backupRPCUrls || [])].filter(Boolean);
 
 const withRpcFallback = async (chainConfig, fn) => {
+    const hedged = hedgedOrNull(chainConfig);
+    if (hedged) return fn(hedged);
     const urls = getRpcUrls(chainConfig);
     let lastErr;
     for (const url of urls) {

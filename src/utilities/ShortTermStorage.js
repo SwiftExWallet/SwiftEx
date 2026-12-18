@@ -2,7 +2,8 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { ARB, AVAX, BASE, OPT, POL, RPC } from '../Dashboard/constants';
 import Web3 from 'web3';
 import { PPOST, proxyRequest } from '../Dashboard/exchange/crypto-exchange-front-end-main/src/api';
-import { CoinsToUSD } from './TokenUtils';
+import { CHAINS, CoinsToUSD } from './TokenUtils';
+import { hedgedOrNull } from './hedgedRpc';
 import { scopedKey } from "./networkScope";
 
 const ShortTermStorage = {
@@ -168,6 +169,9 @@ const ShortTermStorage = {
   }
   },
   async getTxReceiptByChain(chainSymbol, txHash) {
+    const hedged = hedgedOrNull(CHAINS[chainSymbol]);
+    if (hedged) return await hedged.getTransactionReceipt(txHash);
+
     let rpcUrl;
 
     switch (chainSymbol) {

@@ -4,6 +4,7 @@
 // falls back on rate limits and has no timeout, which could leave the holdings spinner forever).
 import { ethers } from "ethers";
 import { CHAINS } from "../../utilities/TokenUtils";
+import { getHedgedProvider, hedgedOrNull } from "../../utilities/hedgedRpc";
 import { CHAIN_INFO, MULTICALL3, ONEINCH_LOP, HORIZON } from "../config";
 
 const RPC_TIMEOUT_MS = 12000;
@@ -29,6 +30,9 @@ const providerFor = (url, chainId) => {
 export const withRpc = async (chain, fn) => {
   const info = CHAIN_INFO[chain];
   const urls = rpcUrls(info.appKey).slice(0, 4);
+  if (urls.length && hedgedOrNull(CHAINS[info.appKey])) {
+    return fn(getHedgedProvider(CHAINS[info.appKey], { urls, chainId: info.chainId }));
+  }
   let lastErr = new Error("no RPC configured");
   for (const url of urls) {
     try {

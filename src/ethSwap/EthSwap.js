@@ -32,6 +32,9 @@ import Modal from "react-native-modal";
 import CustomInfoProvider from '../Dashboard/exchange/crypto-exchange-front-end-main/src/components/CustomInfoProvider';
 import ToggleSwitch from 'toggle-switch-react-native';
 import { ensureFusionAllowance } from '../utilities/FusionAllowance';
+import { FUSION_PERMIT2_ENABLED } from '../utilities/fusionPermit2';
+import { FUSION_EIP2612_ENABLED } from '../utilities/fusionEip2612';
+import { prepareFusionPermit2 } from '../utilities/fusionPermit2Flow';
 import { GetStellarUSDCAvilabelBalance } from '../utilities/StellarUtils';
 import { GetFusionSwapQuote, PerformeFusionPlusNativeSwap, PerformeFusionSwap, isFusionOrderAccepted } from '../utilities/SwapFusion';
 import { getSafeErrorMessage } from '../utilities/errorSanitizer';
@@ -718,7 +721,7 @@ const EthSwap = () => {
           amountWei: ethers.utils.parseUnits(String(amount), fromToken?.decimals),
           isNative: fromToken.address === isNativeTokenAddress,
         });
-        await assertSwapFees(rawTxs, CHAINS[fromToken.chain]?.rpcUrl);
+        await assertSwapFees(rawTxs, CHAINS[fromToken.chain]?.rpcUrl, CHAINS[fromToken.chain]);
       } catch (guardError) {
         console.error('Swap guard:', guardError);
         CustomInfoProvider.show('error', '!Opps', guardError.message);
@@ -963,7 +966,23 @@ const EthSwap = () => {
     }
 
     try {
+      const permit2Plan = FUSION_EIP2612_ENABLED || FUSION_PERMIT2_ENABLED
+        ? await prepareFusionPermit2({
+          chain: fromToken.chain === 'BNB' ? 'BSC' : fromToken.chain,
+          signerChain: fromToken.chain,
+          chainId: fromToken.chainId,
+          token: fromToken.address,
+          amountWei: ethers.utils.parseUnits(amount, fromToken?.decimals).toString(),
+          wallet: state?.wallet?.address,
+          permit2Enabled: FUSION_PERMIT2_ENABLED,
+        })
+        : { usePermit2: false };
+
       const respo = await proxyRequest('/v1/swap/1inch/buildFusionOrder', PPOST, {
+        ...(permit2Plan.usePermit2
+          ? { usePermit2: true, ...(permit2Plan.permit2 ? { permit2: permit2Plan.permit2 } : {}) }
+          : {}),
+        ...(permit2Plan.eip2612 ? { eip2612: permit2Plan.eip2612 } : {}),
         quote: providerQuoteInfo,
         tokenIn:
           fromToken.address === isNativeTokenAddress
@@ -1001,6 +1020,8 @@ const EthSwap = () => {
           crossChain: false,
           minTakingAmount: shownPreset?.auctionEndAmount,
           extension: orderExtension,
+          ...(permit2Plan.usePermit2 ? { permit2: { makerPermit: permit2Plan.makerPermit } } : {}),
+          ...(permit2Plan.eip2612 ? { eip2612: { makerPermit: permit2Plan.makerPermit } } : {}),
         });
       } catch (guardError) {
         CustomInfoProvider.show('error', '!Opps', guardError.message);
@@ -1013,13 +1034,15 @@ const EthSwap = () => {
         typedDataJson
       );
 
-      const resuleOfAllowance = await ensureFusionAllowance(
-        fromToken.address,
-        state?.wallet?.address,
-        ethers.utils.parseUnits(amount, fromToken?.decimals).toString(),
-        fromToken.chain,
-        fromToken.chainId
-      );
+      const resuleOfAllowance = permit2Plan.usePermit2 || permit2Plan.eip2612
+        ? { status: true }
+        : await ensureFusionAllowance(
+          fromToken.address,
+          state?.wallet?.address,
+          ethers.utils.parseUnits(amount, fromToken?.decimals).toString(),
+          fromToken.chain,
+          fromToken.chainId
+        );
 
       if (resuleOfAllowance.status !== true) {
         CustomInfoProvider.show(

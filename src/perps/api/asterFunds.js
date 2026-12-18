@@ -10,6 +10,7 @@
 // EIP-712 "Action" signature (domain name 'Aster', chainId 56). Receiver is always the user.
 import { ethers } from "ethers";
 import { CHAINS } from "../../utilities/TokenUtils";
+import { hedgedOrNull } from "../../utilities/hedgedRpc";
 import { fustionEvmTxManager } from "../../utilities/evmTxManager";
 import { signAsterWithdrawRequest } from "./asterWithdrawSigner";
 import { asterFetch } from "./asterPublic";
@@ -51,6 +52,9 @@ const rpcUrls = (chainKey = BSC_CHAIN_KEY) => {
 
 // Runs fn(provider) against the chain's RPCs (the app's own list), falling back on errors.
 export const withChainProvider = async (chainKey, chainId, fn) => {
+  const ownChain = PERPS_NETWORK.chains.some((c) => c.key === chainKey && c.rpcUrls);
+  const hedged = ownChain ? null : hedgedOrNull(CHAINS[chainKey]);
+  if (hedged) return fn(hedged);
   let lastErr;
   for (const url of rpcUrls(chainKey)) {
     try {

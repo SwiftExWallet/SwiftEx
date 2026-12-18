@@ -17,6 +17,7 @@ import { RPC } from '../../../../constants';
 import { REACT_APP_COIN_GECKO_SIMPLE_PRICE_URL } from '../ExchangeConstants';
 import Icon from '../../../../../icon';
 import { callWithFallback, CHAINS } from '../../../../../utilities/TokenUtils';
+import { providerForChain } from '../../../../../utilities/hedgedRpc';
 
 const { height: SCREEN_HEIGHT } = Dimensions.get('window');
 
@@ -116,7 +117,7 @@ const TokenTxDetails = ({ visible, onClose, params, theme,onNextStep }) => {
   };
 
   const getTokenInfo = async (tokenAddress, config) => {
-    const provider = new ethers.providers.JsonRpcProvider(config.rpcUrl);
+    const provider = providerForChain(config);
     const tokenContract = new ethers.Contract(tokenAddress, ERC20_ABI, provider);
     const [name, symbol, decimals] = await Promise.all([
       tokenContract.name().catch(() => 'Unknown Token'),
@@ -134,7 +135,7 @@ const TokenTxDetails = ({ visible, onClose, params, theme,onNextStep }) => {
   };
 
   const getWalletBalances = async (walletAddress, tokenAddress,config) => {
-    const provider = new ethers.providers.JsonRpcProvider(config.rpcUrl);
+    const provider = providerForChain(config);
     const nativeBalanceWei = await provider.getBalance(walletAddress);
     const nativeBalance = ethers.utils.formatEther(nativeBalanceWei);
     const tokenContract = new ethers.Contract(tokenAddress, ERC20_ABI, provider);
@@ -155,7 +156,7 @@ const TokenTxDetails = ({ visible, onClose, params, theme,onNextStep }) => {
   };
 
   const getGasPrice = async (config) => {
-    const provider = new ethers.providers.JsonRpcProvider(config.rpcUrl);
+    const provider = providerForChain(config);
     const feeData = await provider.getFeeData();
     const gasPrice = feeData.gasPrice;
     const gasPriceGwei = ethers.utils.formatUnits(gasPrice, 'gwei');
